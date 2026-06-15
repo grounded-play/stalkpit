@@ -16,22 +16,14 @@ MonoBehaviour:
   darkStyle: {fileID: 7433441132597879392, guid: 1f902e57f049a7f47986618de93f5ee1, type: 3}
   lightStyle: {fileID: 7433441132597879392, guid: 69e7ab73923f93149821ac3a88b84856, type: 3}
   icon: {fileID: 2800000, guid: 727a75301c3d24613a3ebcec4a24c2c8, type: 3}
-  title: URP Empty Template
+  title: StalkPit Biopunk Noir VR
   sections:
-  - heading: Welcome to the Universal Render Pipeline
-    text: This template includes the settings and assets you need to start creating with the Universal Render Pipeline.
+  - heading: StalkPit Project Context
+    text: "Harsh high-contrast monochrome with intense, emerald-green bioluminescent emissive elements. Platform targets Desktop PCVR (Windows x64 / OpenXR) with Biopunk Noir / Aggressive Realism style."
     linkText: 
-    url:
-  - heading: URP Documentation
-    text:
-    linkText: Read more about URP
-    url: https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@latest
-  - heading: Forums
-    text:
-    linkText: Get answers and support
-    url: https://forum.unity.com/forums/universal-render-pipeline.383/
-  - heading: Report bugs
-    text:
-    linkText: Submit a report
-    url: https://unity3d.com/unity/qa/bug-reporting
+    url: 
+  - heading: VR & Performance Configurations
+    text: "URP asset has been optimized with 4x MSAA, Single-Pass Instanced (Multi-view) rendering, On-Tile Post-Processing render features, and shadow-maps tuned (2 cascades, 2048 res) locked to Linear Color Space."
+    linkText: 
+    url: 
   loadedLayout: 1
