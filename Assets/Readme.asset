@@ -15,7 +15,7 @@ MonoBehaviour:
   commonStyle: {fileID: 7433441132597879392, guid: d2c670ece470f4c4fa6712b8dc28a9bb, type: 3}
   darkStyle: {fileID: 7433441132597879392, guid: 1f902e57f049a7f47986618de93f5ee1, type: 3}
   lightStyle: {fileID: 7433441132597879392, guid: 69e7ab73923f93149821ac3a88b84856, type: 3}
-  icon: {fileID: 2800000, guid: 727a75301c3d24613a3ebcec4a24c2c8, type: 3}
+  icon: {fileID: 2800000, guid: b91a2c3d4e5f60718293a4b5c6d7e8f0, type: 3}
   title: StalkPit Biopunk Noir VR
   sections:
   - heading: StalkPit Project Context
