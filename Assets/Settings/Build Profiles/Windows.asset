@@ -48,5 +48,5 @@ MonoBehaviour:
         m_Architecture: 0
         m_CreateSolution: 0
         m_CopyPDBFiles: 0
-        m_WindowsDevicePortalAddress: 
-        m_WindowsDevicePortalUsername: 
+        m_WindowsDevicePortalAddress: 192.168.0.3:50080
+        m_WindowsDevicePortalUsername: bWFnZQ==
