@@ -91,10 +91,14 @@ public sealed class HybridInitializationManager : MonoBehaviour
             yield break;
         }
 
+#if UNITY_EDITOR && !UNITY_EDITOR_WIN
+        // Bypass XR loader initialization in Linux editor to avoid DllNotFoundException
+#else
         if (manager.activeLoader == null && initializeXRLoaderIfNeeded)
         {
             manager.InitializeLoaderSync();
         }
+#endif
 
         // XR Management 4.6 exposes InitializeLoaderSync as void. The supported success check is whether
         // an active loader exists immediately after initialization completes.
