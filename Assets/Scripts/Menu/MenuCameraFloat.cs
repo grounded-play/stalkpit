@@ -22,7 +22,7 @@ public class MenuCameraFloat : MonoBehaviour
             Mathf.Sin(t * 0.71f) * bobAmp,
             Mathf.Sin(t)         * bobAmp,
             0f);
-        if (GetComponent<MenuDesktopMouseLook>() == null)
+        if (GetComponent<MenuDesktopMouseLook>() == null && GetComponent<CockpitMouseLook>() == null)
         {
             transform.localRotation = originRot * Quaternion.Euler(
                 Mathf.Sin(t * 0.47f) * tiltAmp,

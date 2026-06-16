@@ -8,6 +8,7 @@ public class MainMenuController : MonoBehaviour
 {
     [Header("Scenes")]
     [SerializeField] string gameSceneName = "SampleScene";
+    [SerializeField] HangarDoor exitDoor;
 
     [Header("Panels")]
     [SerializeField] GameObject mainPanel;
@@ -62,7 +63,13 @@ public class MainMenuController : MonoBehaviour
         if (vcamRight != null) vcamRight.Priority = (target == vcamRight) ? 20 : 10;
     }
 
-    public void OnPlay()     => SceneManager.LoadScene(gameSceneName);
+    public void OnPlay()
+    {
+        if (TransitionManager.Instance != null)
+            TransitionManager.Instance.TransitionToScene(gameSceneName);
+        else
+            SceneManager.LoadScene(gameSceneName);
+    }
 
     public void OnSettings()
     {

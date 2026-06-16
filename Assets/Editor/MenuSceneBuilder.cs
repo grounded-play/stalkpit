@@ -1271,6 +1271,11 @@ public static class MenuSceneBuilder
         var urpCamData = camGO.AddComponent<UniversalAdditionalCameraData>();
         urpCamData.renderPostProcessing = false;
 
+        var desktopMove = desktopRoot.AddComponent<CockpitDesktopMove>();
+        var desktopMoveSO = new SerializedObject(desktopMove);
+        desktopMoveSO.FindProperty("cam").objectReferenceValue = cam;
+        desktopMoveSO.ApplyModifiedPropertiesWithoutUndo();
+
         // Cinemachine Brain Setup
         var brain = camGO.AddComponent<CinemachineBrain>();
         brain.ChannelMask = (OutputChannels)(-1);
@@ -1669,6 +1674,47 @@ public static class MenuSceneBuilder
         so.FindProperty("vrRigRoot").objectReferenceValue      = vrRoot;
         so.FindProperty("desktopCamera").objectReferenceValue  = desktopCam;
         so.ApplyModifiedPropertiesWithoutUndo();
+
+        // 3D Door Transition Rig dynamic creation
+        var doorRig = new GameObject("TransitionDoorRig");
+        doorRig.transform.SetParent(mgrGO.transform);
+        doorRig.transform.localPosition = new Vector3(0f, 1.10f, 0.4f); // Placed relative to bootstrap menu manager or camera
+
+        var leftPanel = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        leftPanel.name = "LeftPanel";
+        leftPanel.transform.SetParent(doorRig.transform);
+        leftPanel.transform.localPosition = new Vector3(-1.5f, 0f, 0f);
+        leftPanel.transform.localScale = new Vector3(1.5f, 2.5f, 0.1f);
+        SetMeshColor(leftPanel, new Color(0.04f, 0.04f, 0.05f));
+
+        var rightPanel = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        rightPanel.name = "RightPanel";
+        rightPanel.transform.SetParent(doorRig.transform);
+        rightPanel.transform.localPosition = new Vector3(1.5f, 0f, 0f);
+        rightPanel.transform.localScale = new Vector3(1.5f, 2.5f, 0.1f);
+        SetMeshColor(rightPanel, new Color(0.04f, 0.04f, 0.05f));
+
+        var lightGO = new GameObject("WarningLight");
+        lightGO.transform.SetParent(doorRig.transform);
+        lightGO.transform.localPosition = new Vector3(0f, 0f, -0.2f);
+        var warningLight = lightGO.AddComponent<Light>();
+        warningLight.type = LightType.Point;
+        warningLight.range = 5f;
+        warningLight.intensity = 0f;
+
+        var doorCtrl = doorRig.AddComponent<PneumaticDoorController>();
+        var doorCtrlSO = new SerializedObject(doorCtrl);
+        doorCtrlSO.FindProperty("leftDoorPanel").objectReferenceValue = leftPanel.transform;
+        doorCtrlSO.FindProperty("rightDoorPanel").objectReferenceValue = rightPanel.transform;
+        doorCtrlSO.FindProperty("warningLight").objectReferenceValue = warningLight;
+        doorCtrlSO.FindProperty("slideDistance").floatValue = 1.4f;
+        doorCtrlSO.FindProperty("actionSpeed").floatValue = 3.0f;
+        doorCtrlSO.ApplyModifiedPropertiesWithoutUndo();
+
+        var transMgr = mgrGO.AddComponent<TransitionManager>();
+        var transMgrSO = new SerializedObject(transMgr);
+        transMgrSO.FindProperty("doorController").objectReferenceValue = doorCtrl;
+        transMgrSO.ApplyModifiedPropertiesWithoutUndo();
     }
 
     // -------------------------------------------------------------------------
