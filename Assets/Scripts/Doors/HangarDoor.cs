@@ -202,6 +202,7 @@ public class HangarDoor : MonoBehaviour
     void ApplyGlow(Color color)
     {
         if (glowRenderers == null) return;
+        if (_mpb == null) _mpb = new MaterialPropertyBlock();
         _mpb.SetColor(EmissionColorID, color);
         foreach (var r in glowRenderers)
         {

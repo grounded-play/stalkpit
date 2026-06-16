@@ -275,7 +275,10 @@ public static class SplashSceneBuilder
     static void CreateTransitionRuntime(LoadingScreenController loading)
     {
         var root = new GameObject("SceneTransitionRuntime");
-        Object.DontDestroyOnLoad(root);
+        if (Application.isPlaying)
+        {
+            Object.DontDestroyOnLoad(root);
+        }
         root.AddComponent<VRFadeController>();
         var manager = root.AddComponent<SceneTransitionManager>();
         SetObject(manager, "loadingScreen", loading);

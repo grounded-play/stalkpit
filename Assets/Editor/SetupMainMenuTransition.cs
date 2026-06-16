@@ -87,11 +87,15 @@ public static class SetupMainMenuTransition
         seamGO.GetComponent<Renderer>().sharedMaterial = seamMat;
 
         // Warning point light
-        var lightGO = rigGO.transform.Find("DoorWarningLight")?.gameObject
-                      ?? new GameObject("DoorWarningLight");
+        var existingLightT = rigGO.transform.Find("DoorWarningLight");
+        if (existingLightT != null)
+        {
+            Object.DestroyImmediate(existingLightT.gameObject);
+        }
+        var lightGO = new GameObject("DoorWarningLight");
         lightGO.transform.SetParent(rigGO.transform, false);
         lightGO.transform.localPosition = new Vector3(0f, 0f, -0.08f);
-        var wLight = lightGO.GetComponent<Light>() ?? lightGO.AddComponent<Light>();
+        var wLight = lightGO.AddComponent<Light>();
         wLight.type      = LightType.Point;
         wLight.color     = new Color(0f, 1f, 0.4f);
         wLight.intensity = 0f;
