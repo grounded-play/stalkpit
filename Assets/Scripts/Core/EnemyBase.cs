@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
 
 /// <summary>
 /// Shared foundation for all hostile entities. Specific enemies can override the
@@ -24,12 +25,14 @@ public abstract class EnemyBase : MonoBehaviour
     [SerializeField, Min(1)] int scrapDropAmount = 1;
 
     static int activeCombatIntensityRefs;
+    static Transform _cachedPlayerTransform;
     readonly HashSet<Component> aggroTargets = new HashSet<Component>();
 
     float currentHealth;
     float nextContactDamageTime;
     Color baseEmission;
     EnemyAggroSensor aggroSensor;
+    NavMeshAgent _agent;
 
     public event Action<EnemyBase, bool> AggroChanged;
     public event Action<EnemyBase> Died;
@@ -48,6 +51,7 @@ public abstract class EnemyBase : MonoBehaviour
     {
         currentHealth = Mathf.Max(1f, maxHealth);
         CacheVisuals();
+        EnsureNavAgent();
         EnsurePhysics();
         EnsureAggroSensor();
         ApplyAggroVisual(false);
@@ -58,6 +62,7 @@ public abstract class EnemyBase : MonoBehaviour
         if (!IsAlive)
             return;
 
+        TickMovement(Time.deltaTime);
         TickEnemy(Time.deltaTime);
     }
 
@@ -133,12 +138,52 @@ public abstract class EnemyBase : MonoBehaviour
         SetAggro(aggroTargets.Count > 0);
     }
 
+    void TickMovement(float dt)
+    {
+        if (_agent == null || !_agent.isOnNavMesh)
+            return;
+
+        if (IsAggroed)
+        {
+            Transform pt = GetPlayerTransform();
+            if (pt != null)
+            {
+                _agent.isStopped = false;
+                _agent.SetDestination(pt.position);
+            }
+        }
+        else
+        {
+            _agent.isStopped = true;
+        }
+    }
+
+    static Transform GetPlayerTransform()
+    {
+        if (_cachedPlayerTransform != null)
+            return _cachedPlayerTransform;
+
+        var fps = FindFirstObjectByType<FPSController>();
+        if (fps != null)
+        {
+            _cachedPlayerTransform = fps.transform;
+            return _cachedPlayerTransform;
+        }
+
+        if (SurvivalSystem.Instance != null)
+            _cachedPlayerTransform = SurvivalSystem.Instance.transform;
+
+        return _cachedPlayerTransform;
+    }
+
     void OnCollisionStay(Collision collision)
     {
         TryDealContactDamage(collision.collider);
     }
 
-    void TryDealContactDamage(Collider other)
+    internal void NotifyContactDamage(Collider other) => TryDealContactDamage(other);
+
+    internal void TryDealContactDamage(Collider other)
     {
         if (!IsAlive || contactDamage <= 0f || Time.time < nextContactDamageTime)
             return;
@@ -207,12 +252,31 @@ public abstract class EnemyBase : MonoBehaviour
         if (bodyCollider != null)
             bodyCollider.isTrigger = false;
 
+        // NavMeshAgent handles position — adding a Rigidbody alongside it causes conflicts
+        if (_agent != null)
+            return;
+
         var rb = GetComponent<Rigidbody>();
         if (rb == null)
             rb = gameObject.AddComponent<Rigidbody>();
 
         rb.isKinematic = true;
         rb.useGravity = false;
+    }
+
+    void EnsureNavAgent()
+    {
+        _agent = GetComponent<NavMeshAgent>();
+        if (_agent == null)
+            _agent = gameObject.AddComponent<NavMeshAgent>();
+
+        _agent.speed = 2.2f;
+        _agent.angularSpeed = 240f;
+        _agent.acceleration = 10f;
+        _agent.stoppingDistance = 1.0f;
+        _agent.autoBraking = true;
+        _agent.radius = 0.35f;
+        _agent.height = 1.0f;
     }
 
     void EnsureAggroSensor()
@@ -386,6 +450,14 @@ sealed class EnemyAggroSensor : MonoBehaviour
     void OnTriggerStay(Collider other)
     {
         owner?.NotifyAggroEnter(other);
+
+        // Melee contact damage — fires when player is within 1.2m of enemy centre
+        if (owner != null)
+        {
+            float dist = Vector3.Distance(transform.position, other.transform.position);
+            if (dist < 1.2f)
+                owner.NotifyContactDamage(other);
+        }
     }
 
     void OnTriggerExit(Collider other)

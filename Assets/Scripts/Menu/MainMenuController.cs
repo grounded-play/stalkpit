@@ -12,6 +12,7 @@ public class MainMenuController : MonoBehaviour
     [Header("Panels")]
     [SerializeField] GameObject mainPanel;
     [SerializeField] GameObject settingsPanel;
+    [SerializeField] GameObject classSelectPanel;
     [SerializeField] GameObject briefingPanel;
 
     [Header("Cinemachine Cameras")]
@@ -65,12 +66,44 @@ public class MainMenuController : MonoBehaviour
 
     public void OnPlay()
     {
+        // Show class select first, then briefing
+        if (classSelectPanel != null && !classSelectPanel.activeSelf)
+        {
+            mainPanel?.SetActive(false);
+            classSelectPanel.SetActive(true);
+            return;
+        }
+
         if (briefingPanel != null)
         {
             if (MissionManager.Instance != null)
                 MissionManager.Instance.AssignMission();
 
-            if (mainPanel) mainPanel.SetActive(false);
+            classSelectPanel?.SetActive(false);
+            mainPanel?.SetActive(false);
+            briefingPanel.SetActive(true);
+            return;
+        }
+
+        LaunchGame();
+    }
+
+    public void OnSelectScout()    => OnClassSelected(0);
+    public void OnSelectEngineer() => OnClassSelected(1);
+    public void OnSelectTank()     => OnClassSelected(2);
+
+    public void OnClassSelected(int classIndex)
+    {
+        PlayerClassRegistry.Set((PlayerClassType)classIndex);
+        if (AudioManager.Instance != null)
+            AudioManager.Instance.PlayUIClick();
+
+        classSelectPanel?.SetActive(false);
+
+        if (briefingPanel != null)
+        {
+            if (MissionManager.Instance != null)
+                MissionManager.Instance.AssignMission();
             briefingPanel.SetActive(true);
             return;
         }
@@ -101,7 +134,13 @@ public class MainMenuController : MonoBehaviour
         if (settingsPanel != null && settingsPanel.activeSelf)
         {
             settingsPanel.SetActive(false);
-            if (mainPanel) mainPanel.SetActive(true);
+            mainPanel?.SetActive(true);
+            return;
+        }
+        if (classSelectPanel != null && classSelectPanel.activeSelf)
+        {
+            classSelectPanel.SetActive(false);
+            mainPanel?.SetActive(true);
             return;
         }
         if (briefingPanel != null && briefingPanel.activeSelf)

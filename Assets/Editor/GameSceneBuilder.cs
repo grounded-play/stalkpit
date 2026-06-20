@@ -72,7 +72,7 @@ public static class GameSceneBuilder
         CreateGamePostProcessVolume();
 
         EditorSceneManager.SaveScene(scene, ScenePath);
-        AssetDatabase.Refresh();
+        AssetDatabase.SaveAssets();
         Debug.Log("[GameSceneBuilder] Built SampleScene at " + ScenePath);
     }
 
@@ -149,6 +149,15 @@ public static class GameSceneBuilder
         var go  = new GameObject("MapGenerator");
         go.transform.position = offset;
         var gen = go.AddComponent<MapGenerator>();
+
+        // Assign PBR materials from library — MapGenerator will tile-apply these to room geometry
+        var genSO = new SerializedObject(gen);
+        genSO.FindProperty("cellSize").floatValue    = 6f;
+        genSO.FindProperty("wallHeight").floatValue  = 3.5f;
+        genSO.FindProperty("wallMaterial").objectReferenceValue  = MaterialLibrary.Get("Mat_WallPanel");
+        genSO.FindProperty("floorMaterial").objectReferenceValue = MaterialLibrary.Get("Mat_Floor");
+        genSO.ApplyModifiedPropertiesWithoutUndo();
+
         return gen;
     }
 
@@ -337,43 +346,41 @@ public static class GameSceneBuilder
         var root = new GameObject("PlayerRigRoot");
         root.AddComponent<SurvivalSystem>();
 
-        // ── Desktop Rig — positioned to look at the table ──
+        // ── Desktop Rig — FPS first-person, spawns in dungeon at runtime ──
         var desktopRoot = new GameObject("Desktop Rig Root");
         desktopRoot.transform.SetParent(root.transform, false);
-        desktopRoot.transform.position = startPos + new Vector3(0f, 0f, -1.35f);
+        desktopRoot.transform.localPosition = Vector3.zero;
 
+        // Camera at eye height, looking forward — FPSController drives yaw (desktopRoot)
+        // and pitch (camGO local rotation) at runtime
         var camGO = new GameObject("Desktop Camera");
         camGO.transform.SetParent(desktopRoot.transform, false);
-
-        // Stand 1.6m tall, look down at table center at ~35° pitch
-        Vector3 tableTop = commandTable.transform.position + new Vector3(0f, 0.76f, 0f);
-        Vector3 eyePos   = startPos + new Vector3(0f, 1.6f, -1.35f);
-        camGO.transform.position = eyePos;
-        camGO.transform.LookAt(tableTop);
+        camGO.transform.localPosition = new Vector3(0f, 1.75f, 0f);
+        camGO.transform.localRotation = Quaternion.identity;
 
         var cam = camGO.AddComponent<Camera>();
         cam.clearFlags      = CameraClearFlags.SolidColor;
         cam.backgroundColor = Color.black;
-        cam.nearClipPlane   = 0.01f;
-        cam.fieldOfView     = 65f;
+        cam.nearClipPlane   = 0.05f;
+        cam.fieldOfView     = 75f;
         cam.tag             = "MainCamera";
         camGO.AddComponent<AudioListener>();
 
-        // URP Camera Data — enable post-processing
         var urpCamData = camGO.AddComponent<UniversalAdditionalCameraData>();
         urpCamData.renderPostProcessing = true;
 
-        // Cursor free for table click interaction (no MouseLook lock)
-        // CockpitDesktopMove added for optional movement but starts with cursor unlocked
         var controller = desktopRoot.AddComponent<CharacterController>();
         controller.height = 1.8f;
-        controller.radius = 0.4f;
+        controller.radius = 0.35f;
         controller.center = new Vector3(0f, 0.9f, 0f);
 
-        var move = desktopRoot.AddComponent<CockpitDesktopMove>();
-        var moveSO = new SerializedObject(move);
-        moveSO.FindProperty("cam").objectReferenceValue = cam;
-        moveSO.ApplyModifiedPropertiesWithoutUndo();
+        var fps = desktopRoot.AddComponent<FPSController>();
+        var fpsSO = new SerializedObject(fps);
+        fpsSO.FindProperty("cameraAnchor").objectReferenceValue = camGO.transform;
+        fpsSO.FindProperty("walkSpeed").floatValue              = 4.5f;
+        fpsSO.FindProperty("sprintSpeed").floatValue            = 8.0f;
+        fpsSO.FindProperty("sensitivity").floatValue            = 1.5f;
+        fpsSO.ApplyModifiedPropertiesWithoutUndo();
 
         // EventSystem for UI interactions
         if (Object.FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>() == null)
@@ -410,6 +417,10 @@ public static class GameSceneBuilder
         gloveSO.FindProperty("scoutMaterial").objectReferenceValue    = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Scout.mat");
         gloveSO.FindProperty("engineerMaterial").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Engineer.mat");
         gloveSO.FindProperty("tankMaterial").objectReferenceValue     = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Tank.mat");
+        gloveSO.FindProperty("neutralInjuredMaterial").objectReferenceValue  = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Neutral_Injured.mat");
+        gloveSO.FindProperty("scoutInjuredMaterial").objectReferenceValue    = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Scout_Injured.mat");
+        gloveSO.FindProperty("engineerInjuredMaterial").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Engineer_Injured.mat");
+        gloveSO.FindProperty("tankInjuredMaterial").objectReferenceValue     = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Glove_Tank_Injured.mat");
         gloveSO.ApplyModifiedPropertiesWithoutUndo();
 
         // Hybrid init manager

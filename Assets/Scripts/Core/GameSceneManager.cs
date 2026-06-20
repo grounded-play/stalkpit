@@ -74,15 +74,22 @@ public sealed class GameSceneManager : MonoBehaviour
             int seed = UnityEngine.Random.Range(1000, 9999);
             mapGenerator.Generate(seed, playerRigRoot);
 
-            // Move player rig to start position
+            // Move player rig to dungeon start — NavMesh is baked before this line
             if (playerRigRoot != null)
             {
                 playerRigRoot.position = mapGenerator.transform.position
                                        + mapGenerator.GetStartRoomPosition();
             }
 
+            // Point fog-of-war at the moving FPS rig, not the static player root
+            var fps = FindFirstObjectByType<FPSController>();
+            if (fps != null)
+                mapGenerator.SetPlayerTransform(fps.transform);
+
             SpawnLevelEntities();
         }
+
+        ApplyClassStats();
 
         if (SurvivalSystem.Instance != null)
         {
@@ -383,6 +390,23 @@ public sealed class GameSceneManager : MonoBehaviour
         int min = Mathf.FloorToInt(seconds / 60f);
         int sec = Mathf.FloorToInt(seconds % 60f);
         return $"{min:00}:{sec:00}";
+    }
+
+    void ApplyClassStats()
+    {
+        var classType = PlayerClassRegistry.Current;
+        float hp       = PlayerClassRegistry.GetMaxHP(classType);
+        float o2       = PlayerClassRegistry.GetMaxO2(classType);
+        float drain    = 1.2f * PlayerClassRegistry.GetO2DrainMultiplier(classType);
+        float speed    = PlayerClassRegistry.GetSpeed(classType);
+
+        var survival = SurvivalSystem.Instance;
+        if (survival != null)
+            survival.Configure(hp, o2, drain);
+
+        var fps = FindFirstObjectByType<FPSController>();
+        if (fps != null)
+            fps.SetWalkSpeed(speed);
     }
 
     void HandleRetry()

@@ -59,7 +59,7 @@ public static class MenuSceneBuilder
         AddDramaticLighting();
 
         EditorSceneManager.SaveScene(scene, ScenePath);
-        AssetDatabase.Refresh();
+        AssetDatabase.SaveAssets();
         Debug.Log("[MenuSceneBuilder] Saved MainMenu scene to " + ScenePath);
     }
 
@@ -1890,6 +1890,11 @@ public static class MenuSceneBuilder
         settingsPanel.gameObject.SetActive(false);
         var settingsRefs = BuildSettingsPanel(settingsPanel);
 
+        // Class select panel (starts hidden — shown before briefing)
+        var classSelectPanel = MakePanel("ClassSelectPanel", root);
+        SetAnchors(classSelectPanel, new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.66f));
+        classSelectPanel.gameObject.SetActive(false);
+
         // Briefing panel (starts hidden)
         var briefingPanel = MakePanel("BriefingPanel", root);
         SetAnchors(briefingPanel, new Vector2(0.10f, 0.08f), new Vector2(0.90f, 0.66f));
@@ -1910,9 +1915,10 @@ public static class MenuSceneBuilder
         var mgrGO = new GameObject("MenuManager");
         var ctrl  = mgrGO.AddComponent<MainMenuController>();
         var ctrlSO = new SerializedObject(ctrl);
-        ctrlSO.FindProperty("mainPanel").objectReferenceValue    = mainPanel.gameObject;
-        ctrlSO.FindProperty("settingsPanel").objectReferenceValue = settingsPanel.gameObject;
-        ctrlSO.FindProperty("briefingPanel").objectReferenceValue = briefingPanel.gameObject;
+        ctrlSO.FindProperty("mainPanel").objectReferenceValue       = mainPanel.gameObject;
+        ctrlSO.FindProperty("settingsPanel").objectReferenceValue   = settingsPanel.gameObject;
+        ctrlSO.FindProperty("classSelectPanel").objectReferenceValue = classSelectPanel.gameObject;
+        ctrlSO.FindProperty("briefingPanel").objectReferenceValue   = briefingPanel.gameObject;
 
         var vcamMainGO = GameObject.Find("Desktop Rig Root/Vcam_Main");
         var vcamLeftGO = GameObject.Find("Desktop Rig Root/Vcam_Left");
@@ -1931,6 +1937,12 @@ public static class MenuSceneBuilder
         // Wire settings back button → MainMenuController.OnBack
         if (settingsRefs.backButton != null)
             UnityEventTools.AddPersistentListener(settingsRefs.backButton.onClick, ctrl.OnBack);
+
+        // Build + wire class select panel buttons
+        var classBtns = BuildClassSelectPanel(classSelectPanel);
+        if (classBtns[0] != null) UnityEventTools.AddPersistentListener(classBtns[0].onClick, ctrl.OnSelectScout);
+        if (classBtns[1] != null) UnityEventTools.AddPersistentListener(classBtns[1].onClick, ctrl.OnSelectEngineer);
+        if (classBtns[2] != null) UnityEventTools.AddPersistentListener(classBtns[2].onClick, ctrl.OnSelectTank);
 
         // Wire briefing buttons
         if (btnLaunch != null) UnityEventTools.AddPersistentListener(btnLaunch.onClick, briefingUI.OnLaunch);
@@ -2494,7 +2506,6 @@ public static class MenuSceneBuilder
         }
 
         AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
         return AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath);
     }
 
@@ -2515,7 +2526,7 @@ public static class MenuSceneBuilder
         var pngData = tex.EncodeToPNG();
         var absPath = Application.dataPath + "/Art/UI/ScanlinesTex.png";
         File.WriteAllBytes(absPath, pngData);
-        AssetDatabase.Refresh();
+        AssetDatabase.ImportAsset("Assets/Art/UI/ScanlinesTex.png", ImportAssetOptions.ForceSynchronousImport);
         var loaded = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Art/UI/ScanlinesTex.png");
         if (loaded != null)
         {
@@ -2772,5 +2783,128 @@ public static class MenuSceneBuilder
         vol.isGlobal      = true;
         vol.priority      = 10f;
         vol.sharedProfile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(MenuPostProcessPath);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Class Select panel
+    // -------------------------------------------------------------------------
+
+    static Button[] BuildClassSelectPanel(RectTransform parent)
+    {
+        var font = GetOrCreateOrbitronFont();
+
+        var bg = parent.gameObject.AddComponent<Image>();
+        bg.color = new Color(0f, 0.02f, 0.01f, 0.94f);
+
+        // Title
+        var titleGO = new GameObject("ClassSelectTitle", typeof(RectTransform));
+        titleGO.transform.SetParent(parent, false);
+        var titleTmp = titleGO.AddComponent<TextMeshProUGUI>();
+        titleTmp.text      = "// SELECT OPERATIVE CLASS //";
+        titleTmp.font      = font;
+        titleTmp.fontSize  = 26;
+        titleTmp.color     = new Color(0f, 1f, 0.53f);
+        titleTmp.alignment = TextAlignmentOptions.Center;
+        var titleRT        = titleTmp.rectTransform;
+        titleRT.anchorMin  = new Vector2(0.05f, 0.82f);
+        titleRT.anchorMax  = new Vector2(0.95f, 0.96f);
+        titleRT.offsetMin  = Vector2.zero;
+        titleRT.offsetMax  = Vector2.zero;
+
+        // Divider
+        var div    = new GameObject("Divider", typeof(RectTransform));
+        div.transform.SetParent(parent, false);
+        var divImg = div.AddComponent<Image>();
+        divImg.color = new Color(0f, 1f, 0.53f, 0.4f);
+        var divRT  = (RectTransform)div.transform;
+        divRT.anchorMin = new Vector2(0.04f, 0.795f);
+        divRT.anchorMax = new Vector2(0.96f, 0.800f);
+        divRT.offsetMin = Vector2.zero;
+        divRT.offsetMax = Vector2.zero;
+
+        // Three class card columns
+        var classNames = new[] { "SCOUT", "ENGINEER", "TANK" };
+        var classDescs = new[]
+        {
+            "Speed ×1.4\nHP 60\nO2 standard\n\nFast and fragile.\nCovers ground quickly.",
+            "Speed ×1.0\nHP 80\nO2 drain ×0.7\n\nBalanced operative.\nBest O2 efficiency.",
+            "Speed ×0.75\nHP 120\nO2 drain ×1.3\n\nSlow but durable.\nAbsorbs punishment."
+        };
+        var classColors = new[] { new Color(0.35f, 0.78f, 1f), new Color(0.52f, 1f, 0.38f), new Color(1f, 0.55f, 0.18f) };
+        var btns = new Button[3];
+
+        for (int i = 0; i < 3; i++)
+        {
+            float colMin = 0.04f + i * 0.32f;
+            float colMax = colMin + 0.30f;
+
+            // Card background
+            var cardGO  = new GameObject($"ClassCard_{classNames[i]}", typeof(RectTransform));
+            cardGO.transform.SetParent(parent, false);
+            var cardImg = cardGO.AddComponent<Image>();
+            cardImg.color = new Color(0.04f, 0.055f, 0.06f, 1f);
+            var cardRT  = (RectTransform)cardGO.transform;
+            cardRT.anchorMin = new Vector2(colMin, 0.08f);
+            cardRT.anchorMax = new Vector2(colMax, 0.77f);
+            cardRT.offsetMin = new Vector2(4f, 4f);
+            cardRT.offsetMax = new Vector2(-4f, -4f);
+
+            // Class name header
+            var nameGO  = new GameObject("ClassName", typeof(RectTransform));
+            nameGO.transform.SetParent(cardGO.transform, false);
+            var nameTmp = nameGO.AddComponent<TextMeshProUGUI>();
+            nameTmp.text      = classNames[i];
+            nameTmp.font      = font;
+            nameTmp.fontSize  = 22;
+            nameTmp.color     = classColors[i];
+            nameTmp.alignment = TextAlignmentOptions.Center;
+            var nameRT        = nameTmp.rectTransform;
+            nameRT.anchorMin  = new Vector2(0.04f, 0.80f);
+            nameRT.anchorMax  = new Vector2(0.96f, 0.96f);
+            nameRT.offsetMin  = Vector2.zero;
+            nameRT.offsetMax  = Vector2.zero;
+
+            // Description
+            var descGO  = new GameObject("ClassDesc", typeof(RectTransform));
+            descGO.transform.SetParent(cardGO.transform, false);
+            var descTmp = descGO.AddComponent<TextMeshProUGUI>();
+            descTmp.text      = classDescs[i];
+            descTmp.font      = font;
+            descTmp.fontSize  = 14;
+            descTmp.color     = new Color(0.78f, 0.78f, 0.78f);
+            descTmp.alignment = TextAlignmentOptions.TopLeft;
+            var descRT        = descTmp.rectTransform;
+            descRT.anchorMin  = new Vector2(0.06f, 0.38f);
+            descRT.anchorMax  = new Vector2(0.94f, 0.78f);
+            descRT.offsetMin  = Vector2.zero;
+            descRT.offsetMax  = Vector2.zero;
+
+            // Select button
+            var btnGO  = new GameObject($"SelectBtn_{classNames[i]}", typeof(RectTransform));
+            btnGO.transform.SetParent(cardGO.transform, false);
+            var btn    = btnGO.AddComponent<Button>();
+            var btnImg = btnGO.AddComponent<Image>();
+            btnImg.color = new Color(0.06f, 0.10f, 0.08f, 1f);
+            btn.targetGraphic = btnImg;
+            var btnRT  = (RectTransform)btnGO.transform;
+            btnRT.anchorMin = new Vector2(0.08f, 0.06f);
+            btnRT.anchorMax = new Vector2(0.92f, 0.30f);
+            btnRT.offsetMin = Vector2.zero;
+            btnRT.offsetMax = Vector2.zero;
+
+            var btnTextGO  = new GameObject("BtnLabel", typeof(RectTransform));
+            btnTextGO.transform.SetParent(btnGO.transform, false);
+            var btnTmp     = btnTextGO.AddComponent<TextMeshProUGUI>();
+            btnTmp.text      = $"DEPLOY AS {classNames[i]}";
+            btnTmp.font      = font;
+            btnTmp.fontSize  = 15;
+            btnTmp.color     = classColors[i];
+            btnTmp.alignment = TextAlignmentOptions.Center;
+            FillParent(btnTmp.rectTransform);
+
+            btns[i] = btn;
+        }
+
+        return btns;
     }
 }

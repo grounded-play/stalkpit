@@ -124,6 +124,16 @@ public sealed class SurvivalSystem : MonoBehaviour
         }
     }
 
+    public void Configure(float hp, float o2, float drainRate)
+    {
+        maxHealth = Mathf.Max(1f, hp);
+        maxOxygen = Mathf.Max(1f, o2);
+        o2DepletionRate = Mathf.Max(0f, drainRate);
+        _currentHealth = maxHealth;
+        _currentOxygen = maxOxygen;
+        OnVitalsChanged?.Invoke(_currentHealth, _currentOxygen);
+    }
+
     private IEnumerator O2RefillRoutine(float duration)
     {
         float startOxygen = _currentOxygen;

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using Unity.AI.Navigation;
 using UnityEngine;
+using UnityEngine.AI;
 
 public sealed class MapGenerator : MonoBehaviour
 {
@@ -28,8 +30,8 @@ public sealed class MapGenerator : MonoBehaviour
     [Header("Generator Settings")]
     [SerializeField] int gridWidth = 9;
     [SerializeField] int gridLength = 9;
-    [SerializeField] float cellSize = 3f;
-    [SerializeField] float wallHeight = 3f;
+    [SerializeField] float cellSize = 6f;
+    [SerializeField] float wallHeight = 3.5f;
     [SerializeField] int seed = 42;
 
     [Header("Bioluminescent Colors")]
@@ -244,8 +246,23 @@ public sealed class MapGenerator : MonoBehaviour
             }
         }
 
+        BakeNavMesh();
         OnMapGenerated?.Invoke(_grid);
     }
+
+    void BakeNavMesh()
+    {
+        var surface = GetComponent<NavMeshSurface>();
+        if (surface == null)
+            surface = gameObject.AddComponent<NavMeshSurface>();
+
+        surface.collectObjects = CollectObjects.Children;
+        surface.useGeometry    = NavMeshCollectGeometry.PhysicsColliders;
+        surface.BuildNavMesh();
+        Debug.Log("[MapGenerator] NavMesh baked over dungeon geometry.");
+    }
+
+    public void SetPlayerTransform(Transform player) => _playerTransform = player;
 
     void BuildWall(string name, Transform parent, Vector3 localPos, Vector3 scale)
     {
