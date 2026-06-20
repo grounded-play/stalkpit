@@ -110,7 +110,7 @@ public sealed class FPSController : MonoBehaviour
         if (kb == null || !kb.eKey.wasPressedThisFrame) return;
 
         Transform cam = cameraAnchor != null ? cameraAnchor : transform;
-        if (Physics.Raycast(cam.position, cam.forward, out RaycastHit hit, interactRange, interactLayers))
+        if (Physics.Raycast(cam.position, cam.forward, out RaycastHit hit, interactRange, interactLayers, QueryTriggerInteraction.Collide))
         {
             var interactable = hit.collider.GetComponentInParent<IInteractable>();
             interactable?.Interact(gameObject);
