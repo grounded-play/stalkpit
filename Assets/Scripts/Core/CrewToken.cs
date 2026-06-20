@@ -7,7 +7,7 @@ using UnityEngine;
 /// </summary>
 public sealed class CrewToken : MonoBehaviour
 {
-    public enum UnitType { Scout, Engineer, Tank }
+    public enum UnitType { None = -1, Scout = 0, Engineer = 1, Tank = 2 }
 
     [Header("Identity")]
     [SerializeField] UnitType unitType;

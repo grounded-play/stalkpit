@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// <summary>
 /// Assigns and tracks the current mission. Persists run count across sessions.
-/// Runs first 3 as RETRIEVAL, then cycles RETRIEVAL → SURVEY → ELIMINATION.
+/// Runs first 3 as RETRIEVAL, then cycles implemented Sprint 2A mission types until combat is wired.
 /// </summary>
 [DisallowMultipleComponent]
 [DefaultExecutionOrder(-9800)]
@@ -56,7 +56,7 @@ public sealed class MissionManager : MonoBehaviour
     public void AssignMission()
     {
         int run = RunCount;
-        MissionType type = run < 3 ? MissionType.RETRIEVAL : (MissionType)(run % 3);
+        MissionType type = run < 3 ? MissionType.RETRIEVAL : (run % 2 == 0 ? MissionType.RETRIEVAL : MissionType.SURVEY);
         SetMission(type);
     }
 

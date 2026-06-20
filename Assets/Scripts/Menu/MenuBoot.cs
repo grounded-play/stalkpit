@@ -26,6 +26,9 @@ public sealed class MenuBoot : MonoBehaviour
     public InputSystemUIInputModule desktopInputModule;
     public CinemachineBrain         cinemachineBrain;
 
+    [Header("Reticle")]
+    public Sprite reticleSprite;
+
     IEnumerator Start()
     {
         // Desktop rig is on by default — cursor immediately visible for menu.
@@ -39,7 +42,10 @@ public sealed class MenuBoot : MonoBehaviour
             if (camGO.GetComponent<CockpitMouseLook>() == null && camGO.GetComponent<MenuDesktopMouseLook>() == null)
                 camGO.AddComponent<MenuDesktopMouseLook>();
             if (camGO.GetComponent<DesktopReticleInteraction>() == null)
-                camGO.AddComponent<DesktopReticleInteraction>();
+            {
+                var reticle = camGO.AddComponent<DesktopReticleInteraction>();
+                reticle.reticleSprite = reticleSprite;
+            }
         }
 
         // Attempt XR loader init in the background (doesn't block rendering).

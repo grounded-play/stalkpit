@@ -124,5 +124,11 @@ public sealed class FPSController : MonoBehaviour
         Cursor.visible = !locked;
     }
 
-    public void SetWalkSpeed(float speed) => walkSpeed = Mathf.Max(1f, speed);
+    public void SetWalkSpeed(float speed) => SetMovementSpeeds(speed, Mathf.Max(1f, speed) * 1.8f);
+
+    public void SetMovementSpeeds(float walk, float sprint)
+    {
+        walkSpeed = Mathf.Max(1f, walk);
+        sprintSpeed = Mathf.Max(walkSpeed, sprint);
+    }
 }

@@ -17,6 +17,7 @@ public sealed class WristDisplay : MonoBehaviour
     [SerializeField] TextMeshProUGUI healthText;
     [SerializeField] TextMeshProUGUI o2Text;
     [SerializeField] TextMeshProUGUI scrapText;
+    [SerializeField] TextMeshProUGUI ammoText;
     [SerializeField] Image healthBarFill;
     [SerializeField] Image o2BarFill;
 
@@ -48,6 +49,7 @@ public sealed class WristDisplay : MonoBehaviour
     bool boundSurvival;
     bool boundGameManager;
     bool boundMission;
+    bool boundWeapon;
     float fallbackMissionElapsed;
     float crewRefreshTimer;
     float hapticTimer;
@@ -92,14 +94,25 @@ public sealed class WristDisplay : MonoBehaviour
         if (boundSurvival && SurvivalSystem.Instance != null)
             SurvivalSystem.Instance.OnVitalsChanged -= UpdateVitals;
 
-        if (boundGameManager && GameSceneManager.Instance != null)
+        if (boundGameManager)
         {
-            GameSceneManager.Instance.OnScrapChanged -= UpdateScrap;
-            GameSceneManager.Instance.OnMissionTimeUpdate -= RefreshMissionTimer;
+            if (GameSceneManager.Instance != null)
+            {
+                GameSceneManager.Instance.OnScrapChanged -= UpdateScrap;
+                GameSceneManager.Instance.OnMissionTimeUpdate -= RefreshMissionTimer;
+            }
+            else if (SurfaceWorldManager.Instance != null)
+            {
+                SurfaceWorldManager.Instance.OnScrapChanged -= UpdateScrap;
+                SurfaceWorldManager.Instance.OnMissionTimeUpdate -= RefreshMissionTimer;
+            }
         }
 
         if (boundMission && MissionManager.Instance != null)
             MissionManager.Instance.OnObjectiveProgress -= UpdateObjective;
+
+        if (boundWeapon && WeaponController.Instance != null)
+            WeaponController.Instance.OnAmmoChanged -= UpdateAmmo;
 
         UnsubscribeCrewTokens();
     }
@@ -113,13 +126,24 @@ public sealed class WristDisplay : MonoBehaviour
             UpdateVitals(SurvivalSystem.Instance.CurrentHealth, SurvivalSystem.Instance.CurrentOxygen);
         }
 
-        if (!boundGameManager && GameSceneManager.Instance != null)
+        if (!boundGameManager)
         {
-            boundGameManager = true;
-            GameSceneManager.Instance.OnScrapChanged += UpdateScrap;
-            GameSceneManager.Instance.OnMissionTimeUpdate += RefreshMissionTimer;
-            UpdateScrap(GameSceneManager.Instance.ScrapCount);
-            RefreshMissionTimer(GameSceneManager.Instance.MissionElapsed);
+            if (GameSceneManager.Instance != null)
+            {
+                boundGameManager = true;
+                GameSceneManager.Instance.OnScrapChanged += UpdateScrap;
+                GameSceneManager.Instance.OnMissionTimeUpdate += RefreshMissionTimer;
+                UpdateScrap(GameSceneManager.Instance.ScrapCount);
+                RefreshMissionTimer(GameSceneManager.Instance.MissionElapsed);
+            }
+            else if (SurfaceWorldManager.Instance != null)
+            {
+                boundGameManager = true;
+                SurfaceWorldManager.Instance.OnScrapChanged += UpdateScrap;
+                SurfaceWorldManager.Instance.OnMissionTimeUpdate += RefreshMissionTimer;
+                UpdateScrap(SurfaceWorldManager.Instance.ScrapCount);
+                RefreshMissionTimer(SurfaceWorldManager.Instance.MissionElapsed);
+            }
         }
 
         if (!boundMission && objectiveText != null && MissionManager.Instance != null)
@@ -127,6 +151,13 @@ public sealed class WristDisplay : MonoBehaviour
             boundMission = true;
             MissionManager.Instance.OnObjectiveProgress += UpdateObjective;
             UpdateObjective(MissionManager.Instance.CurrentMission);
+        }
+
+        if (!boundWeapon && WeaponController.Instance != null)
+        {
+            boundWeapon = true;
+            WeaponController.Instance.OnAmmoChanged += UpdateAmmo;
+            UpdateAmmo(WeaponController.Instance.CurrentAmmo, WeaponController.Instance.MaxAmmo);
         }
     }
 
@@ -256,6 +287,12 @@ public sealed class WristDisplay : MonoBehaviour
     {
         if (scrapText != null)
             scrapText.text = $"SCRAP: {scrap}";
+    }
+
+    void UpdateAmmo(int current, int max)
+    {
+        if (ammoText != null)
+            ammoText.text = $"AMMO: {current:00}/{max:00}";
     }
 
     void UpdateCriticalResourceFeedback()

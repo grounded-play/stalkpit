@@ -113,6 +113,7 @@ public abstract class EnemyBase : MonoBehaviour
         SpawnDeathVfx();
         DropDeathLoot();
         PlayDeathAudio();
+        ReportMissionKill();
         Died?.Invoke(this);
         OnDeath();
         Destroy(gameObject);
@@ -204,7 +205,7 @@ public abstract class EnemyBase : MonoBehaviour
         }
     }
 
-    void SetAggro(bool active)
+    public void SetAggro(bool active)
     {
         if (IsAggroed == active)
             return;
@@ -352,6 +353,13 @@ public abstract class EnemyBase : MonoBehaviour
     {
         if (AudioManager.Instance != null)
             AudioManager.Instance.PlayEnemyDeath(transform.position);
+    }
+
+    void ReportMissionKill()
+    {
+        var mission = MissionManager.Instance;
+        if (mission != null && mission.CurrentMission.type == MissionManager.MissionType.ELIMINATION)
+            mission.ReportProgress(1);
     }
 
     static Material CreateLootMaterial()

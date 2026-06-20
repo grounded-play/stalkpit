@@ -74,10 +74,18 @@ public sealed class HeroSelectionCard : MonoBehaviour, IPointerClickHandler, IPo
 
     public void OnPointerClick(PointerEventData eventData)
     {
-        var briefing = Object.FindFirstObjectByType<MissionBriefingUI>();
-        if (briefing != null)
+        var menuCtrl = Object.FindFirstObjectByType<MainMenuController>();
+        if (menuCtrl != null)
         {
-            briefing.SelectClass(unitType);
+            menuCtrl.OnClassSelected((int)unitType);
+        }
+        else
+        {
+            var briefing = Object.FindFirstObjectByType<MissionBriefingUI>();
+            if (briefing != null)
+            {
+                briefing.SelectClass(unitType);
+            }
         }
         
         if (AudioManager.Instance != null)

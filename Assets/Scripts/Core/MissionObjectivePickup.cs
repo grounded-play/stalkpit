@@ -2,8 +2,9 @@ using System.Collections;
 using UnityEngine;
 
 [DisallowMultipleComponent]
-public sealed class MissionObjectivePickup : MonoBehaviour
+public sealed class MissionObjectivePickup : MonoBehaviour, IInteractable
 {
+    [SerializeField] int floor;
     [SerializeField] int gridX;
     [SerializeField] int gridZ;
     [SerializeField] float checkInterval = 0.35f;
@@ -12,10 +13,13 @@ public sealed class MissionObjectivePickup : MonoBehaviour
 
     bool collected;
 
-    public void Configure(int objectiveGridX, int objectiveGridZ)
+    public string InteractHint => "[ E ] RETRIEVE";
+
+    public void Configure(MapGenerator.RoomCoord objectiveRoom)
     {
-        gridX = objectiveGridX;
-        gridZ = objectiveGridZ;
+        floor = objectiveRoom.floor;
+        gridX = objectiveRoom.x;
+        gridZ = objectiveRoom.z;
     }
 
     void Start()
@@ -30,6 +34,23 @@ public sealed class MissionObjectivePickup : MonoBehaviour
 
         if (statusLight != null)
             statusLight.intensity = 0.8f + Mathf.Sin(Time.time * 4f) * 0.25f;
+    }
+
+    public void Interact(GameObject instigator)
+    {
+        TryCollectByPlayer();
+    }
+
+    void OnTriggerEnter(Collider other)
+    {
+        if (IsPlayerTarget(other))
+            TryCollectByPlayer();
+    }
+
+    void OnTriggerStay(Collider other)
+    {
+        if (IsPlayerTarget(other))
+            TryCollectByPlayer();
     }
 
     IEnumerator MonitorCrewPosition()
@@ -57,6 +78,40 @@ public sealed class MissionObjectivePickup : MonoBehaviour
                 }
             }
         }
+    }
+
+    void TryCollectByPlayer()
+    {
+        if (collected)
+            return;
+
+        var mission = MissionManager.Instance;
+        if (mission == null)
+            return;
+
+        var data = mission.CurrentMission;
+        if (data.type != MissionManager.MissionType.RETRIEVAL || data.objectiveComplete)
+            return;
+
+        Collect(mission);
+    }
+
+    static bool IsPlayerTarget(Collider other)
+    {
+        if (other == null)
+            return false;
+
+        if (other.CompareTag("Player"))
+            return true;
+
+        if (other.GetComponentInParent<FPSController>() != null)
+            return true;
+
+        if (other.GetComponentInParent<CharacterController>() != null)
+            return true;
+
+        Transform root = other.transform.root;
+        return root != null && root.GetComponentInChildren<Camera>() != null;
     }
 
     void Collect(MissionManager mission)
@@ -104,7 +159,7 @@ public sealed class MissionObjectivePickup : MonoBehaviour
         Destroy(burstGO, 1.5f);
     }
 
-    public static MissionObjectivePickup CreateRuntimeProp(Vector3 position, int objectiveGridX, int objectiveGridZ, Transform parent)
+    public static MissionObjectivePickup CreateRuntimeProp(Vector3 position, MapGenerator.RoomCoord objectiveRoom, Transform parent)
     {
         var root = new GameObject("RetrievalObjective");
         root.transform.SetParent(parent, true);
@@ -134,8 +189,17 @@ public sealed class MissionObjectivePickup : MonoBehaviour
         glow.intensity = 0.95f;
         glow.shadows = LightShadows.None;
 
+        var trigger = root.AddComponent<SphereCollider>();
+        trigger.isTrigger = true;
+        trigger.radius = 1.0f;
+        trigger.center = new Vector3(0f, 0.45f, 0f);
+
+        var rb = root.AddComponent<Rigidbody>();
+        rb.isKinematic = true;
+        rb.useGravity = false;
+
         var pickup = root.AddComponent<MissionObjectivePickup>();
-        pickup.Configure(objectiveGridX, objectiveGridZ);
+        pickup.Configure(objectiveRoom);
         pickup.statusLight = glow;
         pickup.coreVisual = core.transform;
         return pickup;

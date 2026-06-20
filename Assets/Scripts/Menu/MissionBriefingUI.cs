@@ -14,7 +14,16 @@ public sealed class MissionBriefingUI : MonoBehaviour
     [SerializeField] TextMeshProUGUI runCountText;
     [SerializeField] string gameSceneName = "SampleScene";
 
-    void OnEnable() => Refresh();
+    [Header("Hero Selection")]
+    [SerializeField] HeroSelectionCard scoutCard;
+    [SerializeField] HeroSelectionCard engineerCard;
+    [SerializeField] HeroSelectionCard tankCard;
+
+    void OnEnable()
+    {
+        Refresh();
+        UpdateCardHighlights();
+    }
 
     void Refresh()
     {
@@ -27,6 +36,21 @@ public sealed class MissionBriefingUI : MonoBehaviour
         if (objectiveText     != null) objectiveText.text     = $"OBJECTIVE\n{m.objectiveDescription}";
         if (suggestedCrewText != null) suggestedCrewText.text = $"SUGGESTED CREW\n{m.suggestedCrew}";
         if (runCountText      != null) runCountText.text      = $"RUN #{mgr.RunCount + 1}";
+    }
+
+    public void SelectClass(CrewToken.UnitType unitType)
+    {
+        PlayerPrefs.SetInt("SelectedClass", (int)unitType);
+        PlayerPrefs.Save();
+        UpdateCardHighlights();
+    }
+
+    public void UpdateCardHighlights()
+    {
+        int selected = PlayerPrefs.GetInt("SelectedClass", 0);
+        if (scoutCard != null) scoutCard.SetSelected(selected == 0);
+        if (engineerCard != null) engineerCard.SetSelected(selected == 1);
+        if (tankCard != null) tankCard.SetSelected(selected == 2);
     }
 
     public void OnLaunch()

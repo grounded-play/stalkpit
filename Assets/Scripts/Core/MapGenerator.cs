@@ -27,6 +27,23 @@ public sealed class MapGenerator : MonoBehaviour
         public List<Light> lights;
     }
 
+    public struct RoomCoord
+    {
+        public int floor;
+        public int x;
+        public int z;
+
+        public RoomCoord(int floor, int x, int z)
+        {
+            this.floor = floor;
+            this.x = x;
+            this.z = z;
+        }
+
+        public bool IsStart => floor == 0 && x == 0 && z == 0;
+        public override string ToString() => $"{floor},{x},{z}";
+    }
+
     [Header("Generator Settings")]
     [SerializeField] int gridWidth  = 9;
     [SerializeField] int gridLength = 9;
@@ -547,6 +564,8 @@ public sealed class MapGenerator : MonoBehaviour
         _                => Color.white
     };
 
+    public bool BlackoutActive { get; set; }
+
     // ─────────────────────────────────────────────────────────────
     //  Fog-of-war
     // ─────────────────────────────────────────────────────────────
@@ -563,7 +582,7 @@ public sealed class MapGenerator : MonoBehaviour
 
             for (int l = 0; l < cell.lights.Count; l++)
             {
-                float target = inRoom ? 1.5f : 0f;
+                float target = (inRoom && !BlackoutActive) ? 1.5f : 0f;
                 cell.lights[l].intensity = Mathf.MoveTowards(cell.lights[l].intensity, target, Time.deltaTime * 4f);
             }
         }
@@ -575,18 +594,58 @@ public sealed class MapGenerator : MonoBehaviour
 
     public RoomCell GetCellAtWorldPos(Vector3 worldPos)
     {
-        int x = Mathf.Clamp(Mathf.RoundToInt(worldPos.x / cellSize), 0, gridWidth  - 1);
-        int z = Mathf.Clamp(Mathf.RoundToInt(worldPos.z / cellSize), 0, gridLength - 1);
+        if (TryGetRoomCoord(worldPos, out RoomCoord coord))
+            return GetCell(coord);
+
+        int x = Mathf.Clamp(Mathf.RoundToInt((worldPos.x - transform.position.x) / cellSize), 0, gridWidth  - 1);
+        int z = Mathf.Clamp(Mathf.RoundToInt((worldPos.z - transform.position.z) / cellSize), 0, gridLength - 1);
         return _grid[x, z];
+    }
+
+    public bool TryGetRoomCoord(Vector3 worldPos, out RoomCoord coord)
+    {
+        Vector3 local = worldPos - transform.position;
+        int floor = Mathf.RoundToInt(local.y / Mathf.Max(0.01f, floorSpacing));
+        int x = Mathf.RoundToInt(local.x / Mathf.Max(0.01f, cellSize));
+        int z = Mathf.RoundToInt(local.z / Mathf.Max(0.01f, cellSize));
+
+        if (floor < 0 || floor >= _floorGrids.Count ||
+            x < 0 || x >= gridWidth ||
+            z < 0 || z >= gridLength)
+        {
+            coord = default;
+            return false;
+        }
+
+        coord = new RoomCoord(floor, x, z);
+        return true;
+    }
+
+    public RoomCell GetCell(RoomCoord coord)
+    {
+        int floor = Mathf.Clamp(coord.floor, 0, Mathf.Max(0, _floorGrids.Count - 1));
+        int x = Mathf.Clamp(coord.x, 0, gridWidth - 1);
+        int z = Mathf.Clamp(coord.z, 0, gridLength - 1);
+        var grid = _floorGrids.Count > 0 ? _floorGrids[floor] : _grid;
+        return grid[x, z];
+    }
+
+    public Vector3 GetRoomCenterWorld(RoomCoord coord)
+    {
+        return transform.position + new Vector3(coord.x * cellSize, coord.floor * floorSpacing + 0.2f, coord.z * cellSize);
     }
 
     public Vector3 GetStartRoomPosition() => new Vector3(0f, 0.2f, 0f);
 
+    public RoomCoord GetStartRoomCoord() => new RoomCoord(0, 0, 0);
+
+    public RoomCoord GetEndRoomCoord() => new RoomCoord(Mathf.Max(0, numFloors - 1), gridWidth - 1, gridLength - 1);
+
     public Vector3 GetEndRoomPosition()
     {
         // Extraction terminal placed on the highest floor so reaching it requires ascending
-        float topY = (numFloors - 1) * floorSpacing + 0.2f;
-        return new Vector3((gridWidth - 1) * cellSize, topY, (gridLength - 1) * cellSize);
+        RoomCoord end = GetEndRoomCoord();
+        return new Vector3(end.x * cellSize, end.floor * floorSpacing + 0.2f, end.z * cellSize);
     }
 
     // ─────────────────────────────────────────────────────────────

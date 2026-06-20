@@ -2,73 +2,80 @@ using System.Collections;
 using UnityEngine;
 
 [DisallowMultipleComponent]
-public sealed class ExtractionTerminal : MonoBehaviour
+public sealed class ExtractionTerminal : MonoBehaviour, IInteractable
 {
     [SerializeField] float countdownDuration = 10f;
-    [SerializeField] float checkInterval = 0.4f;
+    [SerializeField] float triggerRadius = 1.65f;
 
-    private bool _hasLeftStartRoom = false;
-    private bool _countdownActive = false;
-    private float _secondsRemaining;
-    private Coroutine _countdownRoutine;
+    bool _playerInRange;
+    bool _countdownActive;
+    float _secondsRemaining;
+    Coroutine _countdownRoutine;
 
-    void Start()
+    public string InteractHint => _countdownActive ? "EXTRACTION RUNNING" : "[ E ] EXTRACT";
+
+    void Awake()
     {
-        StartCoroutine(MonitorCrewPosition());
+        EnsureTrigger();
     }
 
-    IEnumerator MonitorCrewPosition()
+    void Update()
     {
-        var wait = new WaitForSeconds(checkInterval);
-        while (true)
+        if (_playerInRange && !_countdownActive)
+            TryStartCountdown(manual: false);
+    }
+
+    public void Interact(GameObject instigator)
+    {
+        if (IsPlayerTarget(instigator))
+            TryStartCountdown(manual: true);
+    }
+
+    void OnTriggerEnter(Collider other)
+    {
+        if (!IsPlayerTarget(other))
+            return;
+
+        _playerInRange = true;
+        TryStartCountdown(manual: false);
+    }
+
+    void OnTriggerStay(Collider other)
+    {
+        if (!IsPlayerTarget(other))
+            return;
+
+        _playerInRange = true;
+        TryStartCountdown(manual: false);
+    }
+
+    void OnTriggerExit(Collider other)
+    {
+        if (!IsPlayerTarget(other))
+            return;
+
+        _playerInRange = false;
+        if (_countdownActive)
+            StopCountdown(cancelled: true);
+    }
+
+    void TryStartCountdown(bool manual)
+    {
+        if (_countdownActive)
+            return;
+
+        var manager = GameSceneManager.Instance;
+        if (manager == null || !manager.MissionActive)
+            return;
+
+        if (!manager.HasPlayerLeftStartRoom)
         {
-            yield return wait;
-
-            var tokens = FindObjectsByType<CrewToken>(FindObjectsSortMode.None);
-            if (tokens == null || tokens.Length == 0) continue;
-
-            // Check if any tokens have left the start room (0,0)
-            int tokensAtTerminal = 0;
-            int totalAliveTokens = 0;
-
-            foreach (var token in tokens)
-            {
-                if (token.IsAlive)
-                {
-                    totalAliveTokens++;
-                    if (token.GridX == 0 && token.GridZ == 0 && !token.IsMoving)
-                    {
-                        tokensAtTerminal++;
-                    }
-                }
-            }
-
-            // Once at least one token moves away from cell (0,0), mark _hasLeftStartRoom as true
-            if (!_hasLeftStartRoom && tokensAtTerminal < totalAliveTokens && totalAliveTokens > 0)
-            {
-                _hasLeftStartRoom = true;
-                Debug.Log("[ExtractionTerminal] Crew has left the start room. Extraction terminal is now armed.");
-            }
-
-            // If crew has left start room, monitor if they return
-            if (_hasLeftStartRoom)
-            {
-                if (tokensAtTerminal > 0)
-                {
-                    if (!_countdownActive)
-                    {
-                        StartCountdown();
-                    }
-                }
-                else
-                {
-                    if (_countdownActive)
-                    {
-                        StopCountdown(cancelled: true);
-                    }
-                }
-            }
+            if (manual && AudioManager.Instance != null)
+                AudioManager.Instance.PlayUIError();
+            return;
         }
+
+        StartCountdown();
     }
 
     void StartCountdown()
@@ -88,18 +95,10 @@ public sealed class ExtractionTerminal : MonoBehaviour
         }
 
         if (GameSceneManager.Instance != null)
-        {
             GameSceneManager.Instance.HideCountdownHUD();
-        }
 
-        if (cancelled)
-        {
-            Debug.Log("[ExtractionTerminal] Extraction countdown cancelled: all crew tokens left the terminal.");
-            if (AudioManager.Instance != null)
-            {
-                AudioManager.Instance.PlayUIError();
-            }
-        }
+        if (cancelled && AudioManager.Instance != null)
+            AudioManager.Instance.PlayUIError();
     }
 
     IEnumerator CountdownRoutine()
@@ -108,28 +107,78 @@ public sealed class ExtractionTerminal : MonoBehaviour
         {
             int displaySeconds = Mathf.CeilToInt(_secondsRemaining);
             if (GameSceneManager.Instance != null)
-            {
                 GameSceneManager.Instance.UpdateCountdownHUD(displaySeconds);
-            }
 
             if (AudioManager.Instance != null)
-            {
-                // Play warning beep sound
                 AudioManager.Instance.PlayUIHover();
-            }
 
             yield return new WaitForSeconds(1.0f);
             _secondsRemaining -= 1.0f;
+
+            if (!_playerInRange)
+            {
+                StopCountdown(cancelled: true);
+                yield break;
+            }
         }
 
-        // Countdown complete
         _countdownActive = false;
         _countdownRoutine = null;
 
-        Debug.Log("[ExtractionTerminal] Countdown complete. Triggering extraction!");
         if (GameSceneManager.Instance != null)
-        {
             GameSceneManager.Instance.CompleteExtraction();
-        }
+    }
+
+    void EnsureTrigger()
+    {
+        var trigger = GetComponent<SphereCollider>();
+        if (trigger == null)
+            trigger = gameObject.AddComponent<SphereCollider>();
+
+        trigger.isTrigger = true;
+        trigger.radius = triggerRadius;
+        trigger.center = new Vector3(0f, 0.65f, 0f);
+
+        var rb = GetComponent<Rigidbody>();
+        if (rb == null)
+            rb = gameObject.AddComponent<Rigidbody>();
+
+        rb.isKinematic = true;
+        rb.useGravity = false;
+    }
+
+    static bool IsPlayerTarget(GameObject obj)
+    {
+        if (obj == null)
+            return false;
+
+        if (obj.CompareTag("Player"))
+            return true;
+
+        if (obj.GetComponentInParent<FPSController>() != null)
+            return true;
+
+        if (obj.GetComponentInParent<CharacterController>() != null)
+            return true;
+
+        return obj.GetComponentInChildren<Camera>() != null;
+    }
+
+    static bool IsPlayerTarget(Collider other)
+    {
+        if (other == null)
+            return false;
+
+        if (other.CompareTag("Player"))
+            return true;
+
+        if (other.GetComponentInParent<FPSController>() != null)
+            return true;
+
+        if (other.GetComponentInParent<CharacterController>() != null)
+            return true;
+
+        Transform root = other.transform.root;
+        return root != null && root.GetComponentInChildren<Camera>() != null;
     }
 }

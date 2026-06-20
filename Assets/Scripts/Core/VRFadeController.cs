@@ -7,6 +7,9 @@ public sealed class VRFadeController : MonoBehaviour
 {
     public static VRFadeController Instance { get; private set; }
 
+    [SerializeField] UnityEngine.UI.Image fadePanel;
+    [SerializeField] Color fadeColor = Color.black;
+
     public bool IsFading { get; private set; }
 
     Material _fadeMat;
@@ -114,12 +117,40 @@ public sealed class VRFadeController : MonoBehaviour
         return mat;
     }
 
+    float CurrentAlpha()
+    {
+        if (_fadeMat != null)
+            return _fadeMat.color.a;
+
+        return fadePanel != null ? fadePanel.color.a : 0f;
+    }
+
     void SetAlpha(float alpha)
     {
-        if (_fadeMat == null) return;
-        Color c = _fadeMat.color;
-        c.a = alpha;
-        _fadeMat.color = c;
+        alpha = Mathf.Clamp01(alpha);
+
+        if (_fadeMat != null)
+        {
+            Color c = fadeColor;
+            c.a = alpha;
+            _fadeMat.color = c;
+        }
+
+        if (fadePanel != null)
+        {
+            Color c = fadeColor;
+            c.a = alpha;
+            fadePanel.color = c;
+            fadePanel.raycastTarget = alpha > 0.001f;
+        }
+    }
+
+    public void SetFade(float alpha)
+    {
+        StopActive();
+        EnsureFadeQuad();
+        SetAlpha(alpha);
+        EnsureQuadActive(alpha > 0.001f);
     }
 
     public void SetBlack()
@@ -145,7 +176,7 @@ public sealed class VRFadeController : MonoBehaviour
         IsFading = true;
         EnsureQuadActive(true);
 
-        float startAlpha = _fadeMat != null ? _fadeMat.color.a : 0f;
+        float startAlpha = CurrentAlpha();
         float elapsed    = 0f;
 
         while (elapsed < duration)
@@ -167,7 +198,7 @@ public sealed class VRFadeController : MonoBehaviour
         IsFading = true;
         EnsureQuadActive(true);
 
-        float startAlpha = _fadeMat != null ? _fadeMat.color.a : 1f;
+        float startAlpha = CurrentAlpha();
         float elapsed    = 0f;
 
         while (elapsed < duration)

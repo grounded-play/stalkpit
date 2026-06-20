@@ -486,7 +486,7 @@
       "url": "https://packages.unity.com"
     },
     "com.valvesoftware.unity.openvr": {
-      "version": "file:../Assets/SteamVR/OpenVRUnityXRPackage/Editor/com.valvesoftware.unity.openvr-1.2.1.tgz",
+      "version": "file:local-tarballs/com.valvesoftware.unity.openvr-1.2.1-fixed.tgz",
       "depth": 0,
       "source": "local-tarball",
       "dependencies": {

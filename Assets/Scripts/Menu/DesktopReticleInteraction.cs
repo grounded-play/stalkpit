@@ -7,6 +7,8 @@ using UnityEngine.InputSystem;
 [DisallowMultipleComponent]
 public sealed class DesktopReticleInteraction : MonoBehaviour
 {
+    public Sprite reticleSprite;
+
     private GameObject reticleGo;
     private RectTransform reticleRt;
     private GameObject currentHoveredButton;
@@ -24,10 +26,20 @@ public sealed class DesktopReticleInteraction : MonoBehaviour
         reticleGo.transform.SetParent(canvasGo.transform, false);
 
         var img = reticleGo.AddComponent<Image>();
-        img.color = new Color(0.00f, 1.00f, 0.53f, 0.85f); // Neon Green
-
         reticleRt = reticleGo.GetComponent<RectTransform>();
-        reticleRt.sizeDelta = new Vector2(8f, 8f);
+
+        if (reticleSprite != null)
+        {
+            img.sprite = reticleSprite;
+            img.color = Color.white;
+            reticleRt.sizeDelta = new Vector2(32f, 32f);
+        }
+        else
+        {
+            img.color = new Color(0.00f, 1.00f, 0.53f, 0.85f); // Neon Green
+            reticleRt.sizeDelta = new Vector2(8f, 8f);
+        }
+
         reticleRt.anchorMin = new Vector2(0.5f, 0.5f);
         reticleRt.anchorMax = new Vector2(0.5f, 0.5f);
         reticleRt.anchoredPosition = Vector2.zero;
@@ -73,11 +85,11 @@ public sealed class DesktopReticleInteraction : MonoBehaviour
             if (currentHoveredButton != null)
             {
                 ExecuteEvents.Execute(currentHoveredButton, pointerData, ExecuteEvents.pointerEnterHandler);
-                reticleRt.sizeDelta = new Vector2(14f, 14f); // Scale up on hover
+                reticleRt.sizeDelta = reticleSprite != null ? new Vector2(48f, 48f) : new Vector2(14f, 14f); // Scale up on hover
             }
             else
             {
-                reticleRt.sizeDelta = new Vector2(8f, 8f); // Reset size
+                reticleRt.sizeDelta = reticleSprite != null ? new Vector2(32f, 32f) : new Vector2(8f, 8f); // Reset size
             }
         }
 

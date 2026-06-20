@@ -85,6 +85,12 @@ public sealed class MinimapController : MonoBehaviour
 
         if (!boundMission)
             BindMission();
+
+        if (IsCorrupted)
+        {
+            PositionMarkers();
+            UpdateBaseDirectionText();
+        }
     }
 
     public void RefreshNow()
@@ -241,13 +247,21 @@ public sealed class MinimapController : MonoBehaviour
             PositionMarker(currentRoomMarker.rectTransform, currentX, currentZ);
     }
 
+    public bool IsCorrupted { get; set; }
+
     void PositionMarker(RectTransform marker, int x, int z)
     {
         Vector2 size = GetMapSize();
         float tileW = (size.x - tileGap * Mathf.Max(0, width - 1)) / Mathf.Max(1, width);
         float tileH = (size.y - tileGap * Mathf.Max(0, length - 1)) / Mathf.Max(1, length);
         marker.sizeDelta = new Vector2(tileW * 0.52f, tileH * 0.52f);
-        marker.anchoredPosition = GetAnchoredTilePosition(x, z, tileW, tileH);
+        Vector2 pos = GetAnchoredTilePosition(x, z, tileW, tileH);
+        if (IsCorrupted)
+        {
+            pos.x += Random.Range(-15f, 15f);
+            pos.y += Random.Range(-15f, 15f);
+        }
+        marker.anchoredPosition = pos;
     }
 
     void UpdateBaseDirectionText()
@@ -255,11 +269,25 @@ public sealed class MinimapController : MonoBehaviour
         if (baseDirectionText == null)
             return;
 
+        if (IsCorrupted)
+        {
+            baseDirectionText.text = "NAV STATE: UNSTABLE\n" + GetGlitchText();
+            return;
+        }
+
         string baseLine = BuildBaseReadout();
         string objectiveLine = BuildObjectiveReadout();
         baseDirectionText.text = string.IsNullOrEmpty(objectiveLine)
             ? baseLine
             : $"{baseLine}\n{objectiveLine}";
+    }
+
+    string GetGlitchText()
+    {
+        string[] options = {
+            "SYS_ERR_0xBC", "CORRUPTING...", "SIGNAL_LOST", "TELEMETRY_JITTER", "01001001", "CRITICAL_GRID_FAULT", "RECALIBRATING"
+        };
+        return options[Random.Range(0, options.Length)];
     }
 
     string BuildBaseReadout()

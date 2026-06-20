@@ -45,9 +45,12 @@ public sealed class SurvivalPickup : MonoBehaviour
         {
             SurvivalSystem.Instance.AddHealth(value);
         }
-        else if (type == PickupType.Scrap && GameSceneManager.Instance != null)
+        else if (type == PickupType.Scrap)
         {
-            GameSceneManager.Instance.AddScrap((int)value);
+            if (GameSceneManager.Instance != null)
+                GameSceneManager.Instance.AddScrap((int)value);
+            else if (SurfaceWorldManager.Instance != null)
+                SurfaceWorldManager.Instance.AddScrap((int)value);
         }
 
         if (pickupSfx != null)

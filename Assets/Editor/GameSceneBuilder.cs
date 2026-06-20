@@ -1,6 +1,8 @@
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using Unity.AI.Navigation;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
@@ -26,55 +28,525 @@ public static class GameSceneBuilder
 
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-        SetupEnvironment();
+        // Create MapGenerator
+        var mapGenGO = new GameObject("MapGenerator");
+        var mapGenerator = mapGenGO.AddComponent<MapGenerator>();
 
-        var mapGen = CreateMapGenerator(DungeonOffset);
-        CreateEnemySpawner(mapGen);
-        var (commandTable, tacticalDisplay, orderCtrl) = CreateCommandTable(mapGen);
-        var (playerRoot, desktopCam, vrRoot, desktopRoot) = CreateRigs(TablePos, commandTable, mapGen);
+        // Cybersnail enemy prefab (stored off-screen)
+        var snailPrefab = CreateSnailPrefab();
 
-        // Pickup templates (stored off-screen, instantiated at runtime by GameSceneManager)
-        var terminal = CreateTerminalPrefab();
-        var o2Generator = CreateO2GeneratorPrefab();
+        // Template GameObjects for O2 generator and extraction terminal (stored off-screen)
+        var terminalTemplate = CreateTerminalPrefab();
+        var o2GeneratorTemplate = CreateO2GeneratorPrefab();
+
+        // Pickup prefabs (off-screen, spawned at runtime)
         var o2    = CreatePickupPrefab("O2_Pickup",    new Color(0f, 1f,    0.42f), SurvivalPickup.PickupType.Oxygen, 30f);
         var hp    = CreatePickupPrefab("HP_Pickup",    new Color(1f, 0.1f,  0.2f),  SurvivalPickup.PickupType.Health, 25f);
         var scrap = CreatePickupPrefab("Scrap_Pickup", new Color(1f, 0.85f, 0f),    SurvivalPickup.PickupType.Scrap,  5f);
 
-        var (statusText, hpBarFill, o2BarFill, countdownOverlay, countdownText, summaryOverlay, summaryTypewriterText, summaryRatingText, summaryRetryBtn, summaryQuitBtn) = CreateVitalsHUD(desktopCam.transform, vrRoot.transform, mapGen);
+        // Player rigs — spawned at zero, positioned dynamically in Start()
+        var (playerRoot, desktopCam, vrRoot, desktopRoot) =
+            CreateRigs(Vector3.zero, null, null);
 
-        // Wire OrderController to display + camera
-        var ctrlSO = new SerializedObject(orderCtrl);
-        ctrlSO.FindProperty("tacticalDisplay").objectReferenceValue = tacticalDisplay;
-        ctrlSO.FindProperty("commandCamera").objectReferenceValue   = desktopCam;
-        ctrlSO.FindProperty("statusText").objectReferenceValue      = statusText;
-        ctrlSO.ApplyModifiedPropertiesWithoutUndo();
+        // HUD (wires MinimapController to mapGenerator)
+        var (statusText, hpBarFill, o2BarFill,
+             countdownOverlay, countdownText,
+             summaryOverlay, summaryTypewriterText,
+             summaryRatingText, summaryRetryBtn, summaryQuitBtn) =
+            CreateVitalsHUD(desktopCam.transform, vrRoot.transform, mapGenerator);
 
-        // GameSceneManager
-        var gameMgrGO = new GameObject("GameSceneManager");
-        var gameMgr   = gameMgrGO.AddComponent<GameSceneManager>();
-        var so = new SerializedObject(gameMgr);
-        so.FindProperty("mapGenerator").objectReferenceValue   = mapGen;
-        so.FindProperty("playerRigRoot").objectReferenceValue  = playerRoot.transform;
-        so.FindProperty("terminalPrefab").objectReferenceValue = terminal;
-        so.FindProperty("o2GeneratorPrefab").objectReferenceValue = o2Generator;
-        so.FindProperty("o2PickupPrefab").objectReferenceValue = o2;
-        so.FindProperty("healthPickupPrefab").objectReferenceValue = hp;
-        so.FindProperty("scrapPickupPrefab").objectReferenceValue  = scrap;
-        so.FindProperty("countdownOverlay").objectReferenceValue = countdownOverlay;
-        so.FindProperty("countdownText").objectReferenceValue = countdownText;
-        so.FindProperty("summaryOverlay").objectReferenceValue = summaryOverlay;
+        // GameSceneManager drives the procedural dungeon, spawning, and win/loss
+        var mgrGO = new GameObject("GameSceneManager");
+        var mgr   = mgrGO.AddComponent<GameSceneManager>();
+        var so    = new SerializedObject(mgr);
+        so.FindProperty("mapGenerator").objectReferenceValue        = mapGenerator;
+        so.FindProperty("playerRigRoot").objectReferenceValue       = playerRoot.transform;
+        so.FindProperty("snailPrefab").objectReferenceValue         = snailPrefab;
+        so.FindProperty("terminalPrefab").objectReferenceValue      = terminalTemplate;
+        so.FindProperty("o2GeneratorPrefab").objectReferenceValue   = o2GeneratorTemplate;
+        so.FindProperty("o2PickupPrefab").objectReferenceValue      = o2;
+        so.FindProperty("healthPickupPrefab").objectReferenceValue  = hp;
+        so.FindProperty("scrapPickupPrefab").objectReferenceValue   = scrap;
+        so.FindProperty("summaryRetryBtn").objectReferenceValue     = summaryRetryBtn;
+        so.FindProperty("summaryQuitBtn").objectReferenceValue      = summaryQuitBtn;
+        so.FindProperty("summaryOverlay").objectReferenceValue      = summaryOverlay;
         so.FindProperty("summaryTypewriterText").objectReferenceValue = summaryTypewriterText;
-        so.FindProperty("summaryRatingText").objectReferenceValue = summaryRatingText;
-        so.FindProperty("summaryRetryBtn").objectReferenceValue = summaryRetryBtn;
-        so.FindProperty("summaryQuitBtn").objectReferenceValue = summaryQuitBtn;
+        so.FindProperty("summaryRatingText").objectReferenceValue   = summaryRatingText;
+        so.FindProperty("countdownOverlay").objectReferenceValue    = countdownOverlay;
+        so.FindProperty("countdownText").objectReferenceValue       = countdownText;
+        so.FindProperty("statusText").objectReferenceValue          = statusText;
         so.ApplyModifiedPropertiesWithoutUndo();
 
-        SpawnDungeonSetpieces(DungeonOffset);
+        // VRFadeController — fullscreen black canvas
+        CreateVRFadeCanvas(desktopCam.transform, vrRoot.transform);
+
         CreateGamePostProcessVolume();
 
         EditorSceneManager.SaveScene(scene, ScenePath);
         AssetDatabase.SaveAssets();
-        Debug.Log("[GameSceneBuilder] Built SampleScene at " + ScenePath);
+        Debug.Log("[GameSceneBuilder] Built procedural dungeon scene at " + ScenePath);
+    }
+
+    // ── Intact Cockpit (crash sequence) ──────────────────────────────────────
+
+    static (GameObject cockpit, Light[] alarmLights) CreateIntactCockpit()
+    {
+        const float AltY = 1000f;
+
+        var root = new GameObject("IntactCockpit");
+        root.transform.position = new Vector3(0f, AltY, 0f);
+
+        // Outer hull — octagonal shell approximated by 8 narrow boxes
+        int sides = 8;
+        float radius = 3.2f;
+        for (int i = 0; i < sides; i++)
+        {
+            float angle = i / (float)sides * Mathf.PI * 2f;
+            var panel = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            panel.name = $"Hull_{i}";
+            panel.transform.SetParent(root.transform, false);
+            panel.transform.localPosition = new Vector3(Mathf.Cos(angle) * radius, 0.5f, Mathf.Sin(angle) * radius);
+            panel.transform.localScale    = new Vector3(0.2f, 3.0f, 2.6f);
+            panel.transform.localRotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
+            SetMeshColor(panel, new Color(0.05f, 0.06f, 0.07f));
+        }
+
+        // Floor
+        var floor = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        floor.name = "CockpitFloor";
+        floor.transform.SetParent(root.transform, false);
+        floor.transform.localPosition = new Vector3(0f, -0.52f, 0f);
+        floor.transform.localScale    = new Vector3(6.4f, 0.08f, 6.4f);
+        SetMeshPBR(floor, "Mat_Floor", new Vector2(3f, 3f));
+
+        // Cockpit desk
+        var desk = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        desk.name = "CockpitDesk";
+        desk.transform.SetParent(root.transform, false);
+        desk.transform.localPosition = new Vector3(0f, -0.1f, -1.5f);
+        desk.transform.localScale    = new Vector3(2.8f, 0.18f, 1.0f);
+        SetMeshPBR(desk, "Mat_MetalDark", new Vector2(1f, 1f));
+
+        // Viewport window — emissive cyan front
+        var viewport = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        viewport.name = "Viewport";
+        viewport.transform.SetParent(root.transform, false);
+        viewport.transform.localPosition = new Vector3(0f, 0.8f, -3.0f);
+        viewport.transform.localScale    = new Vector3(4.0f, 2.0f, 0.05f);
+        SetMeshEmissive(viewport, new Color(0.02f, 0.06f, 0.1f), new Color(0f, 0.4f, 0.9f) * 0.35f);
+
+        // Galaxy backdrop behind viewport (far plane with emissive)
+        var galaxy = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        galaxy.name = "GalaxyBackdrop";
+        galaxy.transform.SetParent(root.transform, false);
+        galaxy.transform.localPosition = new Vector3(0f, 1.2f, -3.8f);
+        galaxy.transform.localScale    = new Vector3(8f, 5f, 1f);
+        SetMeshEmissive(galaxy, new Color(0.01f, 0.01f, 0.03f), new Color(0.1f, 0.05f, 0.25f) * 0.5f);
+
+        // Red alarm lights (2 — left and right)
+        var alarms = new Light[2];
+        for (int i = 0; i < 2; i++)
+        {
+            float sx = i == 0 ? -2.2f : 2.2f;
+            var alGO = new GameObject($"AlarmLight_{i}");
+            alGO.transform.SetParent(root.transform, false);
+            alGO.transform.localPosition = new Vector3(sx, 1.4f, 0f);
+            var al = alGO.AddComponent<Light>();
+            al.type      = LightType.Point;
+            al.color     = new Color(1f, 0.04f, 0.02f);
+            al.intensity = 1.8f;
+            al.range     = 5f;
+            al.shadows   = LightShadows.None;
+            al.enabled   = false; // off until CrashSequenceController activates
+            alarms[i]    = al;
+
+            // Visible alarm sphere
+            var alSphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            alSphere.name = $"AlarmSphere_{i}";
+            alSphere.transform.SetParent(alGO.transform, false);
+            alSphere.transform.localScale = Vector3.one * 0.18f;
+            SetMeshEmissive(alSphere, Color.black, new Color(1f, 0.04f, 0.02f));
+        }
+
+        // Console screen — emissive display
+        var screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        screen.name = "ConsoleScreen";
+        screen.transform.SetParent(root.transform, false);
+        screen.transform.localPosition = new Vector3(0f, 0.18f, -1.5f);
+        screen.transform.localScale    = new Vector3(2.2f, 0.62f, 0.04f);
+        SetMeshEmissive(screen, new Color(0f, 0.08f, 0.04f), NeonGreen * 0.6f);
+
+        var screenPulse = screen.AddComponent<NeonPulse>();
+        var npSO        = new SerializedObject(screenPulse);
+        npSO.FindProperty("speed").floatValue        = 0.6f;
+        npSO.FindProperty("minIntensity").floatValue = 0.4f;
+        npSO.FindProperty("maxIntensity").floatValue = 1.0f;
+        npSO.ApplyModifiedPropertiesWithoutUndo();
+
+        return (root, alarms);
+    }
+
+    static void CreateVRFadeCanvas(Transform desktopCam, Transform vrRoot)
+    {
+        var canvasGO = new GameObject("VRFadeCanvas");
+
+        var canvas  = canvasGO.AddComponent<Canvas>();
+        canvas.renderMode    = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder  = 9999;
+
+        canvasGO.AddComponent<UnityEngine.UI.CanvasScaler>();
+        canvasGO.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+
+        var panelGO  = new GameObject("FadePanel");
+        panelGO.transform.SetParent(canvasGO.transform, false);
+        var img = panelGO.AddComponent<UnityEngine.UI.Image>();
+        img.color = new Color(0f, 0f, 0f, 0f); // transparent initially
+
+        var rect = panelGO.GetComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+
+        var fader   = canvasGO.AddComponent<VRFadeController>();
+        var faderSO = new SerializedObject(fader);
+        faderSO.FindProperty("fadePanel").objectReferenceValue = img;
+        faderSO.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    // ── Surface World ─────────────────────────────────────────────────────────
+
+    static (GameObject crashSite, GameObject nightCycleRoot) SetupSurfaceWorld()
+    {
+        // Night sky render settings — open air, thin atmospheric fog
+        RenderSettings.ambientMode  = AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.015f, 0.020f, 0.035f);
+        RenderSettings.fog          = true;
+        RenderSettings.fogColor     = new Color(0.005f, 0.008f, 0.018f);
+        RenderSettings.fogMode      = FogMode.Exponential;
+        RenderSettings.fogDensity   = 0.010f;  // open air — much lighter than dungeon
+        RenderSettings.skybox       = null;
+
+        // Directional light (alien star + night cycle)
+        var dirGO = new GameObject("NightCycleRoot");
+        dirGO.transform.rotation = Quaternion.Euler(28f, 30f, 0f);
+        var dir = dirGO.AddComponent<Light>();
+        dir.type      = LightType.Directional;
+        dir.color     = new Color(0.45f, 0.28f, 0.80f);
+        dir.intensity = 0.06f;
+        dir.shadows   = LightShadows.Soft;
+
+        var cycle = dirGO.AddComponent<NightCycle>();
+        var cycleSO = new SerializedObject(cycle);
+        cycleSO.FindProperty("sunLight").objectReferenceValue           = dir;
+        cycleSO.FindProperty("cycleDurationSeconds").floatValue         = 200f;
+        cycleSO.ApplyModifiedPropertiesWithoutUndo();
+
+        // Terrain — large alien surface, metal-plate PBR for alien rocky ground
+        var terrain = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        terrain.name = "AlienTerrain";
+        terrain.transform.localScale = new Vector3(30f, 1f, 30f);  // 300 × 300 m
+        SetMeshPBR(terrain, "Mat_Floor", new Vector2(60f, 60f));
+
+        var navSurface = terrain.AddComponent<NavMeshSurface>();
+        navSurface.collectObjects = CollectObjects.Volume;
+        navSurface.size = new Vector3(310f, 20f, 310f);
+        navSurface.center = Vector3.zero;
+        navSurface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
+        navSurface.BuildNavMesh();
+
+        // Horizon cliffs — low dark walls at far edges for a sense of enclosure
+        string[] cliffNames = { "Cliff_N", "Cliff_S", "Cliff_E", "Cliff_W" };
+        Vector3[] cliffPos  = { new Vector3(0,5,150), new Vector3(0,5,-150),
+                                 new Vector3(150,5,0), new Vector3(-150,5,0) };
+        float[]   cliffRot  = { 0f, 0f, 90f, 90f };
+        for (int ci = 0; ci < cliffNames.Length; ci++)
+        {
+            var cliff = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cliff.name = cliffNames[ci];
+            cliff.transform.position   = cliffPos[ci];
+            cliff.transform.localScale = new Vector3(300f, 12f, 18f);
+            cliff.transform.rotation   = Quaternion.Euler(0, cliffRot[ci], 0);
+            SetMeshColor(cliff, new Color(0.018f, 0.018f, 0.022f));
+        }
+
+        // Star field particle system — static particles filling the sky dome
+        var starsGO = new GameObject("StarField");
+        starsGO.transform.position = Vector3.zero;
+        var starPS   = starsGO.AddComponent<ParticleSystem>();
+        var sMain    = starPS.main;
+        sMain.loop           = true;
+        sMain.startLifetime  = 9999f;
+        sMain.startSpeed     = 0f;
+        sMain.startSize      = new ParticleSystem.MinMaxCurve(0.3f, 1.2f);
+        sMain.maxParticles   = 600;
+        sMain.startColor     = new ParticleSystem.MinMaxGradient(
+            new Color(0.75f, 0.85f, 1.0f, 1f), new Color(0.6f, 0.7f, 0.95f, 1f));
+        sMain.simulationSpace = ParticleSystemSimulationSpace.World;
+
+        var sShape            = starPS.shape;
+        sShape.enabled        = true;
+        sShape.shapeType      = ParticleSystemShapeType.Sphere;
+        sShape.radius         = 130f;
+        sShape.radiusThickness = 0f;  // emit only from surface of sphere
+
+        var sEmit = starPS.emission;
+        sEmit.enabled      = true;
+        sEmit.rateOverTime = 0;
+        sEmit.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, 600) });
+
+        var sRend = starsGO.GetComponent<ParticleSystemRenderer>();
+        var starMat = new Material(Shader.Find("Sprites/Default"));
+        starMat.color = Color.white;
+        sRend.material        = starMat;
+        sRend.renderMode      = ParticleSystemRenderMode.Billboard;
+        sRend.minParticleSize = 0.0005f;
+        sRend.maxParticleSize = 0.002f;
+        sRend.sortMode        = ParticleSystemSortMode.Distance;
+
+        // Ambient surface lighting — neon green pool at crash site + zone fill lights
+        AddPointLight("CrashGlow",   new Vector3(  0f, 0.8f,   0f), new Color(0f, 0.85f, 0.42f), 0.65f, 22f);
+        AddPointLight("SurfaceFill_NE", new Vector3( 25f, 3f,  25f), new Color(0.35f, 0.18f, 0.7f), 0.28f, 18f);
+        AddPointLight("SurfaceFill_NW", new Vector3(-25f, 3f,  25f), new Color(0.35f, 0.18f, 0.7f), 0.28f, 18f);
+        AddPointLight("SurfaceFill_SE", new Vector3( 25f, 3f, -25f), new Color(0.18f, 0.35f, 0.7f), 0.22f, 18f);
+        AddPointLight("SurfaceFill_SW", new Vector3(-25f, 3f, -25f), new Color(0.18f, 0.35f, 0.7f), 0.22f, 18f);
+        AddPointLight("HorizonGlow_N",  new Vector3(  0f, 4f,  70f), new Color(0.5f, 0.1f, 0.8f),   0.15f, 30f);
+        AddPointLight("HorizonGlow_S",  new Vector3(  0f, 4f, -70f), new Color(0.5f, 0.1f, 0.8f),   0.15f, 30f);
+
+        // Crash site
+        var crashSite = CreateCrashSite();
+
+        return (crashSite, dirGO);
+    }
+
+    static GameObject CreateCrashSite()
+    {
+        var root = new GameObject("CrashSite");
+        root.transform.position = Vector3.zero;
+
+        var metalMat   = MaterialLibrary.Get("Mat_MetalDark");
+        var burnColor  = new Color(0.04f, 0.02f, 0.01f);
+        var glowColor  = new Color(0.00f, 1.00f, 0.42f);
+
+        // Load Blender crash debris FBX
+        const string DebrisPath = "Assets/Art/3D/CrashSiteDebris.fbx";
+        var debrisFBX = AssetDatabase.LoadAssetAtPath<GameObject>(DebrisPath);
+        if (debrisFBX != null)
+        {
+            var debris = (GameObject)Object.Instantiate(debrisFBX);
+            debris.name = "CockpitWreckage";
+            debris.transform.SetParent(root.transform, false);
+            debris.transform.localPosition = Vector3.zero;
+            debris.transform.localScale    = Vector3.one * 1.4f;
+
+            foreach (var r in debris.GetComponentsInChildren<MeshRenderer>())
+            {
+                string n = r.name;
+                if (n.StartsWith("WireSpark"))     { r.sharedMaterial = MaterialLibrary.Get("Mat_Display"); }
+                else if (n.StartsWith("GlassShard")) { r.sharedMaterial = MaterialLibrary.Get("Mat_HologramGlass"); }
+                else                               { r.sharedMaterial = metalMat; }
+            }
+        }
+        else
+        {
+            // Fallback: simple primitive wreckage if FBX not found
+            SetMeshEmissive(MakePrim(PrimitiveType.Cube, "WreckHull", root.transform,
+                new Vector3(0f, 0.4f, 0f), new Vector3(3f, 0.35f, 1.4f)),
+                new Color(0.06f, 0.06f, 0.07f), glowColor * 0.08f);
+        }
+
+        // Impact crater — scorched ground ring
+        var crater = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        crater.name = "ImpactCrater";
+        crater.transform.SetParent(root.transform, false);
+        crater.transform.localPosition = Vector3.zero;
+        crater.transform.localScale    = new Vector3(5f, 0.02f, 5f);
+        SetMeshColor(crater, new Color(0.02f, 0.015f, 0.01f));
+
+        // Neon sparking emissive ring around crater
+        for (int i = 0; i < 6; i++)
+        {
+            float a = i / 6f * Mathf.PI * 2f;
+            var spark = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            spark.name = $"CraterSpark_{i}";
+            spark.transform.SetParent(root.transform, false);
+            spark.transform.localPosition = new Vector3(Mathf.Cos(a) * 2.5f, 0.08f, Mathf.Sin(a) * 2.5f);
+            spark.transform.localScale    = Vector3.one * 0.12f;
+            SetMeshEmissive(spark, Color.black, glowColor);
+
+            var pulse = spark.AddComponent<NeonPulse>();
+            var pSO   = new SerializedObject(pulse);
+            pSO.FindProperty("speed").floatValue        = 1.8f + i * 0.22f;
+            pSO.FindProperty("minIntensity").floatValue = 0.2f;
+            pSO.FindProperty("maxIntensity").floatValue = 4.5f;
+            pSO.FindProperty("phaseOffset").floatValue  = i * 1.05f;
+            pSO.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        // Emergency beacon light — red/green flashing on wreck
+        var beaconLight = AddPointLight("EmergencyBeacon",
+            new Vector3(0f, 1.8f, 0f), new Color(1f, 0.1f, 0.05f), 1.2f, 6f);
+
+        return root;
+    }
+
+    static Light AddPointLight(string name, Vector3 pos, Color color, float intensity, float range)
+    {
+        var go = new GameObject(name);
+        go.transform.position = pos;
+        var l = go.AddComponent<Light>();
+        l.type      = LightType.Point;
+        l.color     = color;
+        l.intensity = intensity;
+        l.range     = range;
+        l.shadows   = LightShadows.None;
+        return l;
+    }
+
+    static GameObject CreateSnailPrefab()
+    {
+        // Stored far off-screen; SurfaceWorldManager instantiates copies at runtime
+        const string SnailFBXPath = "Assets/Art/3D/AlienSnail.fbx";
+        var fbx = AssetDatabase.LoadAssetAtPath<GameObject>(SnailFBXPath);
+
+        GameObject snailGO;
+        if (fbx != null)
+        {
+            snailGO = (GameObject)Object.Instantiate(fbx);
+            snailGO.name = "SnailEnemy_Prefab";
+        }
+        else
+        {
+            // Fallback primitive snail (slug body + sphere shell)
+            snailGO = new GameObject("SnailEnemy_Prefab");
+            var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            body.name = "SnailBody";
+            body.transform.SetParent(snailGO.transform, false);
+            body.transform.localScale = new Vector3(0.6f, 0.3f, 0.9f);
+            body.transform.localPosition = new Vector3(0f, 0.3f, 0f);
+            SetMeshColor(body, new Color(0.06f, 0.18f, 0.05f));
+            var shell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            shell.name = "SnailShell";
+            shell.transform.SetParent(snailGO.transform, false);
+            shell.transform.localScale = new Vector3(0.5f, 0.5f, 0.5f);
+            shell.transform.localPosition = new Vector3(0f, 0.45f, -0.1f);
+            SetMeshEmissive(shell, new Color(0.3f, 0.2f, 0.04f), Color.black);
+        }
+
+        snailGO.transform.position = new Vector3(500f, 0f, 0f); // off-screen
+
+        // Add NavMeshAgent
+        var agent = snailGO.AddComponent<NavMeshAgent>();
+        agent.radius      = 0.4f;
+        agent.height      = 0.7f;
+        agent.speed       = 1.4f;
+        agent.stoppingDistance = 1.0f;
+
+        // Add collider (physics contact damage)
+        var col = snailGO.GetComponent<CapsuleCollider>();
+        if (col == null) col = snailGO.AddComponent<CapsuleCollider>();
+        col.radius = 0.45f;
+        col.height = 0.8f;
+        col.center = new Vector3(0f, 0.4f, 0f);
+        col.isTrigger = false;
+
+        // Aggro point light (red glow when enemy is aggroed)
+        var aggroLightGO = new GameObject("AggroLight");
+        aggroLightGO.transform.SetParent(snailGO.transform, false);
+        aggroLightGO.transform.localPosition = new Vector3(0f, 0.8f, 0f);
+        var aggroL = aggroLightGO.AddComponent<Light>();
+        aggroL.type      = LightType.Point;
+        aggroL.color     = new Color(1f, 0.08f, 0.03f);
+        aggroL.intensity = 0.45f;
+        aggroL.range     = 3f;
+        aggroL.shadows   = LightShadows.None;
+
+        // SnailEnemy component
+        snailGO.AddComponent<SnailEnemy>();
+
+        return snailGO;
+    }
+
+    static void SpawnSurfaceSetpieces(Vector3 crashPos)
+    {
+        const string WallPanelPath = "Assets/Art/3D/SciWallPanel.fbx";
+        var panelFBX = AssetDatabase.LoadAssetAtPath<GameObject>(WallPanelPath);
+
+        var metalMat   = MaterialLibrary.Get("Mat_MetalDark");
+        var wallMat    = MaterialLibrary.Get("Mat_WallPanel");
+        var displayMat = MaterialLibrary.Get("Mat_Display");
+
+        // Scatter debris panels at crash site periphery — downed corridor wall sections
+        var debrisPlacements = new (Vector3 offset, float rotY, float scale)[]
+        {
+            (new Vector3( 6f, 0f,  2f),  35f, 0.8f),
+            (new Vector3(-5f, 0f,  3f), 160f, 0.7f),
+            (new Vector3( 4f, 0f, -5f), -20f, 0.9f),
+            (new Vector3(-4f, 0f, -4f), 220f, 0.65f),
+        };
+
+        if (panelFBX != null)
+        {
+            foreach (var (offset, rotY, scale) in debrisPlacements)
+            {
+                var go = (GameObject)Object.Instantiate(panelFBX);
+                go.name = $"DebrisPanel_{(int)rotY}";
+                go.transform.position         = crashPos + offset;
+                go.transform.localEulerAngles = new Vector3(-75f + UnityEngine.Random.Range(-10f, 10f), rotY, UnityEngine.Random.Range(-8f, 8f));
+                go.transform.localScale       = Vector3.one * scale;
+
+                int emIdx = 0;
+                foreach (var r in go.GetComponentsInChildren<MeshRenderer>())
+                {
+                    string n = r.name;
+                    if (n.StartsWith("EmissiveStrip"))
+                    {
+                        r.sharedMaterial = displayMat != null ? displayMat : metalMat;
+                        var pulse   = r.gameObject.AddComponent<NeonPulse>();
+                        var pSO     = new SerializedObject(pulse);
+                        pSO.FindProperty("minIntensity").floatValue = 0.1f;
+                        pSO.FindProperty("maxIntensity").floatValue = 1.8f;
+                        pSO.FindProperty("speed").floatValue        = 0.6f;
+                        pSO.FindProperty("phaseOffset").floatValue  = emIdx++ * 1.4f;
+                        pSO.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    else if (n.StartsWith("WallPanel_Base"))
+                        r.sharedMaterial = wallMat != null ? wallMat : metalMat;
+                    else if (metalMat != null)
+                        r.sharedMaterial = metalMat;
+                }
+            }
+        }
+
+        // Zone boundary markers — glowing neon posts at zone 1/2/3 edges
+        float[] zoneR = ZoneManager.ZoneRadii;
+        Color[] zoneColors = { new Color(0f,1f,0.42f), new Color(1f,0.5f,0f), new Color(1f,0.1f,0.05f), new Color(0.8f,0f,1f) };
+        for (int z = 0; z < Mathf.Min(zoneR.Length, zoneColors.Length); z++)
+        {
+            float r   = zoneR[z];
+            Color col = zoneColors[z];
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = i / 4f * Mathf.PI * 2f;
+                var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                post.name = $"ZoneMarker_Z{z+1}_{i}";
+                post.transform.position   = crashPos + new Vector3(Mathf.Cos(angle) * r, 0f, Mathf.Sin(angle) * r);
+                post.transform.localScale = new Vector3(0.08f, 1.2f, 0.08f);
+                SetMeshEmissive(post, new Color(0.02f, 0.02f, 0.02f), col);
+                AddPointLight($"ZoneLight_Z{z+1}_{i}",
+                    post.transform.position + Vector3.up * 2.4f, col, 0.4f + z * 0.15f, 5f);
+            }
+        }
+    }
+
+    static GameObject MakePrim(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 scale)
+    {
+        var go = GameObject.CreatePrimitive(type);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.localScale    = scale;
+        return go;
     }
 
     static void SetupEnvironment()
@@ -133,17 +605,9 @@ public static class GameSceneBuilder
         SetMeshColor(w, new Color(0.035f, 0.035f, 0.042f));
     }
 
-    static void AddPointLight(string name, Vector3 pos, Color color, float intensity, float range)
-    {
-        var go    = new GameObject(name);
-        go.transform.position = pos;
-        var l = go.AddComponent<Light>();
-        l.type      = LightType.Point;
-        l.color     = color;
-        l.intensity = intensity;
-        l.range     = range;
-        l.shadows   = LightShadows.None;
-    }
+    // Kept for old callers that don't need the return value
+    static void AddPointLightVoid(string name, Vector3 pos, Color color, float intensity, float range)
+        => AddPointLight(name, pos, color, intensity, range);
 
     static MapGenerator CreateMapGenerator(Vector3 offset)
     {
@@ -387,6 +851,10 @@ public static class GameSceneBuilder
         trackerSO.FindProperty("mapGenerator").objectReferenceValue = mapGen;
         trackerSO.ApplyModifiedPropertiesWithoutUndo();
 
+        var weapon = desktopRoot.AddComponent<WeaponController>();
+        var weaponSO = new SerializedObject(weapon);
+        weaponSO.FindProperty("fireOrigin").objectReferenceValue = camGO.transform;
+        weaponSO.ApplyModifiedPropertiesWithoutUndo();
 
         // EventSystem for UI interactions
         if (Object.FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>() == null)
@@ -713,24 +1181,26 @@ public static class GameSceneBuilder
         var o2Bar  = MakeBarBackground(panel.transform,  new Vector2(0.36f, 0.63f), new Vector2(0.96f, 0.71f));
         var o2Fill = MakeBarFill(o2Bar.rectTransform, new Color(0f, 1f, 0.53f));
 
-        // ── Scrap row ──
+        // ── Scrap / ammo rows ──
         var scrapTxt = MakeVitalsLabel(panel.transform, font, "SCRAP: 0", new Color(1f, 0.85f, 0f),
-                                       new Vector2(0.04f, 0.50f), new Vector2(0.96f, 0.60f), 16);
+                                       new Vector2(0.04f, 0.50f), new Vector2(0.50f, 0.60f), 16);
+        var ammoTxt = MakeVitalsLabel(panel.transform, font, "AMMO: 30/30", new Color(0f, 0.92f, 1f),
+                                      new Vector2(0.52f, 0.50f), new Vector2(0.96f, 0.60f), 16);
 
         // ── Crew rows ──
         var scoutTxt = MakeVitalsLabel(panel.transform, font, "SCOUT: 100%", new Color(0.55f, 0.90f, 1f),
-                                       new Vector2(0.04f, 0.36f), new Vector2(0.34f, 0.46f), 14);
-        var scoutBar = MakeBarBackground(panel.transform, new Vector2(0.36f, 0.37f), new Vector2(0.96f, 0.45f));
+                                       new Vector2(0.04f, 0.34f), new Vector2(0.34f, 0.44f), 14);
+        var scoutBar = MakeBarBackground(panel.transform, new Vector2(0.36f, 0.35f), new Vector2(0.96f, 0.43f));
         var scoutFill = MakeBarFill(scoutBar.rectTransform, new Color(0.35f, 0.78f, 1f));
 
         var engineerTxt = MakeVitalsLabel(panel.transform, font, "ENGINEER: 100%", new Color(0.72f, 1f, 0.55f),
-                                          new Vector2(0.04f, 0.23f), new Vector2(0.34f, 0.33f), 14);
-        var engineerBar = MakeBarBackground(panel.transform, new Vector2(0.36f, 0.24f), new Vector2(0.96f, 0.32f));
+                                          new Vector2(0.04f, 0.22f), new Vector2(0.34f, 0.32f), 14);
+        var engineerBar = MakeBarBackground(panel.transform, new Vector2(0.36f, 0.23f), new Vector2(0.96f, 0.31f));
         var engineerFill = MakeBarFill(engineerBar.rectTransform, new Color(0.52f, 1f, 0.38f));
 
         var tankTxt = MakeVitalsLabel(panel.transform, font, "TANK: 100%", new Color(1f, 0.72f, 0.40f),
-                                      new Vector2(0.04f, 0.10f), new Vector2(0.34f, 0.20f), 14);
-        var tankBar = MakeBarBackground(panel.transform, new Vector2(0.36f, 0.11f), new Vector2(0.96f, 0.19f));
+                                      new Vector2(0.04f, 0.09f), new Vector2(0.34f, 0.19f), 14);
+        var tankBar = MakeBarBackground(panel.transform, new Vector2(0.36f, 0.10f), new Vector2(0.96f, 0.18f));
         var tankFill = MakeBarFill(tankBar.rectTransform, new Color(1f, 0.55f, 0.18f));
 
         // ── Order status — top center ──
@@ -931,6 +1401,7 @@ public static class GameSceneBuilder
         wdSO.FindProperty("healthText").objectReferenceValue   = hpTxt;
         wdSO.FindProperty("o2Text").objectReferenceValue       = o2Txt;
         wdSO.FindProperty("scrapText").objectReferenceValue    = scrapTxt;
+        wdSO.FindProperty("ammoText").objectReferenceValue     = ammoTxt;
         wdSO.FindProperty("healthBarFill").objectReferenceValue = hpFill;
         wdSO.FindProperty("o2BarFill").objectReferenceValue    = o2Fill;
         wdSO.FindProperty("scoutHealthText").objectReferenceValue = scoutTxt;
@@ -1029,7 +1500,9 @@ public static class GameSceneBuilder
         var o2Fill = MakeBarFill(o2Bar.rectTransform, new Color(0f, 1f, 0.53f));
 
         var scrapTxt = MakeVitalsLabel(canvasGO.transform, font, "SCRAP: 0", new Color(1f, 0.85f, 0f),
-                                       new Vector2(0.07f, 0.56f), new Vector2(0.93f, 0.64f), 20);
+                                       new Vector2(0.07f, 0.56f), new Vector2(0.48f, 0.64f), 20);
+        var ammoTxt = MakeVitalsLabel(canvasGO.transform, font, "AMMO: 30/30", new Color(0f, 0.92f, 1f),
+                                      new Vector2(0.50f, 0.56f), new Vector2(0.93f, 0.64f), 20);
 
         var scoutTxt = MakeVitalsLabel(canvasGO.transform, font, "SCOUT: 100%", new Color(0.55f, 0.90f, 1f),
                                        new Vector2(0.07f, 0.42f), new Vector2(0.38f, 0.50f), 18);
@@ -1063,6 +1536,7 @@ public static class GameSceneBuilder
         wdSO.FindProperty("healthText").objectReferenceValue = hpTxt;
         wdSO.FindProperty("o2Text").objectReferenceValue = o2Txt;
         wdSO.FindProperty("scrapText").objectReferenceValue = scrapTxt;
+        wdSO.FindProperty("ammoText").objectReferenceValue = ammoTxt;
         wdSO.FindProperty("healthBarFill").objectReferenceValue = hpFill;
         wdSO.FindProperty("o2BarFill").objectReferenceValue = o2Fill;
         wdSO.FindProperty("scoutHealthText").objectReferenceValue = scoutTxt;

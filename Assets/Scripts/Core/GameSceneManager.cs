@@ -26,21 +26,31 @@ public sealed class GameSceneManager : MonoBehaviour
     [SerializeField] TMPro.TextMeshProUGUI summaryRatingText;
     [SerializeField] UnityEngine.UI.Button summaryRetryBtn;
     [SerializeField] UnityEngine.UI.Button summaryQuitBtn;
+    
+    [Header("Bunker Director")]
+    [SerializeField] TMPro.TextMeshProUGUI statusText;
+    [SerializeField] GameObject snailPrefab;
+
+    private BunkerDirector _director;
+    private Coroutine _typewriterRoutine;
 
     private int   _scrapCount;
     private float _missionElapsed;
     private bool  _missionActive;
-    private System.Collections.Generic.HashSet<string> _exploredRooms = new System.Collections.Generic.HashSet<string>() { "0,0" };
-    private Vector2Int _lastExploredRoom = Vector2Int.zero;
+    private bool  _hasPlayerLeftStartRoom;
+    private System.Collections.Generic.HashSet<string> _exploredRooms = new System.Collections.Generic.HashSet<string>() { "0,0,0" };
+    private MapGenerator.RoomCoord _lastExploredCoord = new MapGenerator.RoomCoord(0, 0, 0);
     private string _summaryCauseOverride;
 
     public int   ScrapCount       => _scrapCount;
     public float MissionElapsed   => _missionElapsed;
     public bool  MissionActive    => _missionActive;
+    public bool  HasPlayerLeftStartRoom => _hasPlayerLeftStartRoom;
 
     public event Action<int>   OnScrapChanged;
     public event Action<float> OnMissionTimeUpdate;
     public event Action<int, int> OnRoomExplored;
+    public event Action<MapGenerator.RoomCoord> OnRoomExplored3D;
 
     void Awake()
     {
@@ -58,12 +68,218 @@ public sealed class GameSceneManager : MonoBehaviour
         {
             _missionElapsed += Time.deltaTime;
             OnMissionTimeUpdate?.Invoke(_missionElapsed);
+
+            // Tick Bunker Director
+            if (_director != null)
+            {
+                float hpFrac = 1f;
+                float o2Frac = 1f;
+                if (SurvivalSystem.Instance != null)
+                {
+                    hpFrac = SurvivalSystem.Instance.MaxHealth > 0f ? SurvivalSystem.Instance.CurrentHealth / SurvivalSystem.Instance.MaxHealth : 1f;
+                    o2Frac = SurvivalSystem.Instance.MaxOxygen > 0f ? SurvivalSystem.Instance.CurrentOxygen / SurvivalSystem.Instance.MaxOxygen : 1f;
+                }
+
+                int depth = _lastExploredCoord.floor * 10 + (_lastExploredCoord.x + _lastExploredCoord.z);
+                bool inSafeField = !_hasPlayerLeftStartRoom || (_lastExploredCoord.floor == 0 && _lastExploredCoord.x == 0 && _lastExploredCoord.z == 0);
+                bool patrolBias = (PlayerClassRegistry.Current == PlayerClassType.Tank);
+
+                var snapshot = new BunkerDirector.Snapshot(hpFrac, o2Frac, depth, inSafeField, patrolBias);
+                DirectorAction action = _director.Tick(Time.deltaTime, snapshot);
+                if (action != DirectorAction.None)
+                {
+                    ExecuteDirectorAction(action);
+                }
+            }
         }
+    }
+
+    void ExecuteDirectorAction(DirectorAction action)
+    {
+        Debug.Log($"[BunkerDirector] Executing Action: {action}");
+        switch (action)
+        {
+            case DirectorAction.Patrol:
+                TriggerPatrolSpawn();
+                break;
+            case DirectorAction.LightsOut:
+                TriggerLightsOut();
+                break;
+            case DirectorAction.Corrupt:
+                TriggerMinimapCorruption();
+                break;
+            case DirectorAction.Mercy:
+                TriggerMercyDrop();
+                break;
+            case DirectorAction.Taunt:
+                TriggerDirectorTaunt();
+                break;
+        }
+    }
+
+    void TriggerPatrolSpawn()
+    {
+        if (mapGenerator == null || snailPrefab == null) return;
+
+        MapGenerator.RoomCoord playerCoord = _lastExploredCoord;
+        var playerCell = mapGenerator.GetCell(playerCoord);
+        var validSpawnCoords = new System.Collections.Generic.List<MapGenerator.RoomCoord>();
+
+        if (!playerCell.wallNorth && IsCoordInBounds(playerCoord.floor, playerCoord.x, playerCoord.z + 1))
+            validSpawnCoords.Add(new MapGenerator.RoomCoord(playerCoord.floor, playerCoord.x, playerCoord.z + 1));
+        if (!playerCell.wallSouth && IsCoordInBounds(playerCoord.floor, playerCoord.x, playerCoord.z - 1))
+            validSpawnCoords.Add(new MapGenerator.RoomCoord(playerCoord.floor, playerCoord.x, playerCoord.z - 1));
+        if (!playerCell.wallEast && IsCoordInBounds(playerCoord.floor, playerCoord.x + 1, playerCoord.z))
+            validSpawnCoords.Add(new MapGenerator.RoomCoord(playerCoord.floor, playerCoord.x + 1, playerCoord.z));
+        if (!playerCell.wallWest && IsCoordInBounds(playerCoord.floor, playerCoord.x - 1, playerCoord.z))
+            validSpawnCoords.Add(new MapGenerator.RoomCoord(playerCoord.floor, playerCoord.x - 1, playerCoord.z));
+
+        Vector3 spawnPos;
+        if (validSpawnCoords.Count > 0)
+        {
+            var spawnCoord = validSpawnCoords[UnityEngine.Random.Range(0, validSpawnCoords.Count)];
+            spawnPos = mapGenerator.GetRoomCenterWorld(spawnCoord);
+        }
+        else
+        {
+            spawnPos = mapGenerator.GetRoomCenterWorld(playerCoord) + new Vector3(UnityEngine.Random.Range(-2f, 2f), 0.2f, UnityEngine.Random.Range(-2f, 2f));
+        }
+
+        int count = UnityEngine.Random.Range(1, 3);
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 offset = new Vector3(UnityEngine.Random.Range(-0.8f, 0.8f), 0.2f, UnityEngine.Random.Range(-0.8f, 0.8f));
+            var go = Instantiate(snailPrefab, spawnPos + offset, Quaternion.identity, transform);
+            var enemy = go.GetComponent<EnemyBase>();
+            if (enemy != null)
+            {
+                enemy.SetAggro(true);
+            }
+        }
+
+        ShowDirectorMessage("// WARNING: HOSTILE BIO-SIGNATURES INTEGRATING NEARBY");
+    }
+
+    bool IsCoordInBounds(int floor, int x, int z)
+    {
+        return mapGenerator != null &&
+               floor >= 0 && floor < mapGenerator.NumFloors &&
+               x >= 0 && x < mapGenerator.GridWidth &&
+               z >= 0 && z < mapGenerator.GridLength;
+    }
+
+    void TriggerLightsOut()
+    {
+        StartCoroutine(BlackoutRoutine(6f));
+        ShowDirectorMessage("// SYSTEM FAULT: EMERGENCY LIGHTING OFF");
+    }
+
+    IEnumerator BlackoutRoutine(float duration)
+    {
+        if (mapGenerator != null)
+        {
+            mapGenerator.BlackoutActive = true;
+            yield return new WaitForSeconds(duration);
+            mapGenerator.BlackoutActive = false;
+        }
+    }
+
+    void TriggerMinimapCorruption()
+    {
+        var minimap = FindFirstObjectByType<MinimapController>();
+        if (minimap != null)
+        {
+            StartCoroutine(CorruptionRoutine(minimap, 18f));
+        }
+        ShowDirectorMessage("// TELEMETRY WARNING: COMPASS INTERFERENCE RUNNING");
+    }
+
+    IEnumerator CorruptionRoutine(MinimapController minimap, float duration)
+    {
+        minimap.IsCorrupted = true;
+        yield return new WaitForSeconds(duration);
+        minimap.IsCorrupted = false;
+    }
+
+    void TriggerMercyDrop()
+    {
+        var fps = FindFirstObjectByType<FPSController>();
+        if (fps == null) return;
+
+        GameObject prefab = null;
+        float r = UnityEngine.Random.value;
+        if (r < 0.40f) prefab = o2PickupPrefab;
+        else if (r < 0.75f) prefab = healthPickupPrefab;
+        else prefab = scrapPickupPrefab;
+
+        if (prefab != null)
+        {
+            Vector3 spawnPos = fps.transform.position + fps.transform.forward * 1.5f + Vector3.up * 0.2f;
+            if (Physics.Raycast(spawnPos + Vector3.up * 2f, Vector3.down, out RaycastHit hit, 5f))
+            {
+                spawnPos = hit.point + Vector3.up * 0.15f;
+            }
+            Instantiate(prefab, spawnPos, Quaternion.identity, transform);
+        }
+
+        ShowDirectorMessage("// TRANSMISSION: SALVAGE INJECTED FOR CREW STABILIZATION");
+    }
+
+    private static readonly string[] DirectorTaunts = new string[]
+    {
+        "// MOTHERSHIP: UNEXPECTED MOTION PATTERN DETECTED.",
+        "// MOTHERSHIP: KEEP MOVING. THE SNAILS HUNGER.",
+        "// MOTHERSHIP: BIO-SIGNATURES INDICATE SHARP FEAR INGESTION.",
+        "// MOTHERSHIP: SYSTEM PRESSURE RISING. STAY VIGILANT.",
+        "// MOTHERSHIP: REMEMBER, SALVAGE IS YOUR ONLY VALUE.",
+        "// MOTHERSHIP: WE ARE MONITORING YOUR PERFORMANCE METRICS.",
+        "// MOTHERSHIP: AVOID DARKNESS. LIGHT CORRIDORS SAFE.",
+        "// MOTHERSHIP: SALVAGE RATIO SUBOPTIMAL. DO NOT DISAPPOINT.",
+        "// MOTHERSHIP: EXTRATERRESTRIAL PRESENCE STABILIZING AT LEVEL."
+    };
+
+    void TriggerDirectorTaunt()
+    {
+        string taunt = DirectorTaunts[UnityEngine.Random.Range(0, DirectorTaunts.Length)];
+        ShowDirectorMessage(taunt);
+    }
+
+    public void ShowDirectorMessage(string message)
+    {
+        if (statusText != null)
+        {
+            if (_typewriterRoutine != null) StopCoroutine(_typewriterRoutine);
+            _typewriterRoutine = StartCoroutine(TypewriterRoutine(message));
+        }
+    }
+
+    IEnumerator TypewriterRoutine(string message)
+    {
+        if (AudioManager.Instance != null)
+        {
+            AudioManager.Instance.PlayUIBoot();
+        }
+
+        statusText.text = "";
+        for (int i = 0; i < message.Length; i++)
+        {
+            statusText.text += message[i];
+            if (AudioManager.Instance != null && i % 3 == 0)
+            {
+                AudioManager.Instance.PlayUITyping();
+            }
+            yield return new WaitForSeconds(0.015f);
+        }
+
+        yield return new WaitForSeconds(5.0f);
+        statusText.text = "SELECT OPERATIVE";
+        _typewriterRoutine = null;
     }
 
     void Start()
     {
         _missionActive = true;
+        _director = new BunkerDirector();
 
         if (summaryRetryBtn != null) summaryRetryBtn.onClick.AddListener(HandleRetry);
         if (summaryQuitBtn != null) summaryQuitBtn.onClick.AddListener(HandleReturn);
@@ -86,6 +302,7 @@ public sealed class GameSceneManager : MonoBehaviour
             if (fps != null)
                 mapGenerator.SetPlayerTransform(fps.transform);
 
+            ReportRoomExplored(mapGenerator.GetStartRoomCoord());
             SpawnLevelEntities();
         }
 
@@ -113,13 +330,6 @@ public sealed class GameSceneManager : MonoBehaviour
         // because the dungeon rooms are children of MapGenerator at their offset.
         Vector3 genOrigin = mapGenerator.transform.position;
         float   cell      = mapGenerator.CellSize;
-
-        // Spawn end terminal at the dungeon's far-corner room
-        if (terminalPrefab != null)
-        {
-            Vector3 endPos = genOrigin + mapGenerator.GetEndRoomPosition() + Vector3.up * 0.5f;
-            Instantiate(terminalPrefab, endPos, Quaternion.identity, transform);
-        }
 
         if (o2GeneratorPrefab != null)
         {
@@ -180,10 +390,9 @@ public sealed class GameSceneManager : MonoBehaviour
         if (data.type != MissionManager.MissionType.RETRIEVAL || data.objectiveComplete)
             return;
 
-        int objectiveX = Mathf.Max(0, mapGenerator.GridWidth - 1);
-        int objectiveZ = Mathf.Max(0, mapGenerator.GridLength - 1);
+        MapGenerator.RoomCoord objectiveRoom = mapGenerator.GetEndRoomCoord();
         Vector3 objectivePos = genOrigin + mapGenerator.GetEndRoomPosition() + new Vector3(0f, 0.15f, -0.72f);
-        MissionObjectivePickup.CreateRuntimeProp(objectivePos, objectiveX, objectiveZ, transform);
+        MissionObjectivePickup.CreateRuntimeProp(objectivePos, objectiveRoom, transform);
     }
 
     public void AddScrap(int amount)
@@ -193,29 +402,50 @@ public sealed class GameSceneManager : MonoBehaviour
     }
 
     public int ExploredRoomsCount => _exploredRooms.Count;
-    public Vector2Int LastExploredRoom => _lastExploredRoom;
+    public Vector2Int LastExploredRoom => new Vector2Int(_lastExploredCoord.x, _lastExploredCoord.z);
+    public int LastExploredFloor => _lastExploredCoord.floor;
+    public MapGenerator.RoomCoord LastExploredCoord => _lastExploredCoord;
 
     public bool IsRoomExplored(int x, int z)
     {
-        return _exploredRooms.Contains(RoomKey(x, z));
+        return _exploredRooms.Contains(RoomKey(_lastExploredCoord.floor, x, z)) ||
+               _exploredRooms.Contains(RoomKey(0, x, z));
     }
 
     public void ReportRoomExplored(int x, int z)
     {
-        _lastExploredRoom = new Vector2Int(x, z);
+        ReportRoomExplored(new MapGenerator.RoomCoord(0, x, z));
+    }
 
-        string key = RoomKey(x, z);
-        if (_exploredRooms.Add(key))
+    public void ReportRoomExplored(MapGenerator.RoomCoord coord)
+    {
+        bool changed = coord.floor != _lastExploredCoord.floor ||
+                       coord.x != _lastExploredCoord.x ||
+                       coord.z != _lastExploredCoord.z;
+
+        _lastExploredCoord = coord;
+
+        if (!coord.IsStart)
+            _hasPlayerLeftStartRoom = true;
+
+        string key = RoomKey(coord);
+        bool newlyExplored = _exploredRooms.Add(key);
+        if (newlyExplored)
         {
             var mission = MissionManager.Instance;
             if (mission != null && mission.CurrentMission.type == MissionManager.MissionType.SURVEY)
                 mission.ReportProgress(1);
+        }
 
-            OnRoomExplored?.Invoke(x, z);
+        if (changed || newlyExplored)
+        {
+            OnRoomExplored?.Invoke(coord.x, coord.z);
+            OnRoomExplored3D?.Invoke(coord);
         }
     }
 
-    static string RoomKey(int x, int z) => $"{x},{z}";
+    static string RoomKey(MapGenerator.RoomCoord coord) => RoomKey(coord.floor, coord.x, coord.z);
+    static string RoomKey(int floor, int x, int z) => $"{floor},{x},{z}";
 
     public void UpdateCountdownHUD(int seconds)
     {
@@ -406,7 +636,7 @@ public sealed class GameSceneManager : MonoBehaviour
 
         var fps = FindFirstObjectByType<FPSController>();
         if (fps != null)
-            fps.SetWalkSpeed(speed);
+            fps.SetMovementSpeeds(speed, speed * 1.8f);
     }
 
     void HandleRetry()

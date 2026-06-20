@@ -119,11 +119,11 @@ public sealed class EnemySpawner : MonoBehaviour
                     : rng.Next(profile.minCount, profile.maxCount + 1);
 
                 for (int i = 0; i < count; i++)
-                    SpawnPlaceholder(cell, profile, i, rng);
+                    SpawnCybersnail(cell, profile, i, rng);
             }
         }
 
-        Debug.Log($"[EnemySpawner] Spawned {spawnedEnemies.Count} placeholder enemies.");
+        Debug.Log($"[EnemySpawner] Spawned {spawnedEnemies.Count} cybersnails.");
     }
 
     void ClearSpawned()
@@ -142,22 +142,25 @@ public sealed class EnemySpawner : MonoBehaviour
         spawnedEnemies.Clear();
     }
 
-    void SpawnPlaceholder(
+    void SpawnCybersnail(
         MapGenerator.RoomCell cell,
         SpawnProfile profile,
         int index,
         System.Random rng)
     {
         Vector3 pos = GetRoomSpawnPosition(cell, index, rng);
-        var enemyGO = GameObject.CreatePrimitive(profile.primitive);
-        enemyGO.name = $"{profile.name}_{cell.x}_{cell.z}_{index + 1}";
+        var enemyGO = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        enemyGO.name = $"Cybersnail_{cell.x}_{cell.z}_{index + 1}";
         enemyGO.transform.SetParent(enemyRoot, true);
         enemyGO.transform.position = pos;
+        enemyGO.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
         enemyGO.transform.localScale = profile.scale;
 
         var renderer = enemyGO.GetComponent<Renderer>();
         if (renderer != null)
             renderer.sharedMaterial = CreateEnemyMaterial(profile.color);
+
+        AddCybersnailDorsalStrip(enemyGO.transform, profile.color);
 
         var lightGO = new GameObject("AggroLight");
         lightGO.transform.SetParent(enemyGO.transform, false);
@@ -169,7 +172,7 @@ public sealed class EnemySpawner : MonoBehaviour
         light.intensity = 0.45f;
         light.shadows = LightShadows.None;
 
-        var enemy = enemyGO.AddComponent<PlaceholderEnemy>();
+        var enemy = enemyGO.AddComponent<CybersnailAI>();
         enemy.Configure(
             cell.x,
             cell.z,
@@ -180,6 +183,23 @@ public sealed class EnemySpawner : MonoBehaviour
             profile.color);
 
         spawnedEnemies.Add(enemyGO);
+    }
+
+    static void AddCybersnailDorsalStrip(Transform parent, Color glowColor)
+    {
+        var strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        strip.name = "CircuitDorsalStrip";
+        strip.transform.SetParent(parent, false);
+        strip.transform.localPosition = new Vector3(0f, 0.18f, 0f);
+        strip.transform.localScale = new Vector3(0.12f, 0.04f, 0.9f);
+
+        var collider = strip.GetComponent<Collider>();
+        if (collider != null)
+            Destroy(collider);
+
+        var renderer = strip.GetComponent<Renderer>();
+        if (renderer != null)
+            renderer.sharedMaterial = CreateEnemyMaterial(glowColor * 1.3f);
     }
 
     Vector3 GetRoomSpawnPosition(MapGenerator.RoomCell cell, int index, System.Random rng)
@@ -226,55 +246,55 @@ public sealed class EnemySpawner : MonoBehaviour
         {
             case MapGenerator.RoomType.BIOTECH:
                 return new SpawnProfile(
-                    "Enemy_BioPlaceholder",
-                    PrimitiveType.Sphere,
+                    "Cybersnail_Bio",
+                    PrimitiveType.Capsule,
                     new Color(0f, 1f, 0.42f, 1f),
                     0.58f,
                     1,
                     2,
-                    1f,
-                    12f,
-                    2.8f,
-                    new Vector3(0.42f, 0.42f, 0.42f));
+                    2f,
+                    20f,
+                    3.0f,
+                    new Vector3(0.42f, 0.30f, 0.42f));
 
             case MapGenerator.RoomType.PLASMA:
                 return new SpawnProfile(
-                    "Enemy_PlasmaPlaceholder",
-                    PrimitiveType.Cube,
+                    "Cybersnail_Plasma",
+                    PrimitiveType.Capsule,
                     new Color(1f, 0.55f, 0.05f, 1f),
                     0.46f,
                     1,
                     1,
-                    3f,
-                    14f,
+                    2f,
+                    20f,
                     3.2f,
-                    new Vector3(0.5f, 0.7f, 0.5f));
+                    new Vector3(0.46f, 0.32f, 0.46f));
 
             case MapGenerator.RoomType.VOID:
                 return new SpawnProfile(
-                    "Enemy_VoidPlaceholder",
-                    PrimitiveType.Sphere,
+                    "Cybersnail_Void",
+                    PrimitiveType.Capsule,
                     new Color(0.72f, 0f, 1f, 1f),
                     0.38f,
                     1,
                     1,
                     2f,
-                    10f,
+                    20f,
                     3.0f,
-                    new Vector3(0.36f, 0.58f, 0.36f));
+                    new Vector3(0.38f, 0.30f, 0.38f));
 
             default:
                 return new SpawnProfile(
-                    "Enemy_CommandPlaceholder",
-                    PrimitiveType.Cube,
+                    "Cybersnail_Command",
+                    PrimitiveType.Capsule,
                     new Color(0f, 0.86f, 1f, 1f),
                     0.30f,
                     1,
                     1,
                     2f,
-                    9f,
-                    2.6f,
-                    new Vector3(0.45f, 0.45f, 0.45f));
+                    20f,
+                    2.8f,
+                    new Vector3(0.40f, 0.30f, 0.40f));
         }
     }
 
