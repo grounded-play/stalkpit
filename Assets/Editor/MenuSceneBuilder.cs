@@ -46,6 +46,7 @@ public static class MenuSceneBuilder
         CreateCockpitShell();
         CreateSpaceVista();
         SpawnCockpitDetails();
+        InstantiateBlenderSetpieces();
         var (desktopCam, vrRigRoot, desktopRigRoot) = CreateRigs();
         var canvas = CreateMenuCanvas();
         PopulateCanvas(canvas);
@@ -128,6 +129,64 @@ public static class MenuSceneBuilder
         monitor.transform.position   = new Vector3(0f, 1.10f, 1.49f);
         monitor.transform.localScale = new Vector3(0.740f, 0.450f, 0.025f);
         SetMeshEmissive(monitor, new Color(0.06f, 0.06f, 0.06f), NeonGreenDim * 0.4f);
+    }
+
+    // ── Blender FBX setpieces ─────────────────────────────────────────────────
+
+    static void InstantiateBlenderSetpieces()
+    {
+        const string DeskPath      = "Assets/Art/3D/CommandDesk.fbx";
+        const string WallPanelPath = "Assets/Art/3D/SciWallPanel.fbx";
+
+        // Secondary command console — right-side wing visible when player looks right
+        var deskFBX = AssetDatabase.LoadAssetAtPath<GameObject>(DeskPath);
+        if (deskFBX != null)
+        {
+            var deskGO = (GameObject)Object.Instantiate(deskFBX);
+            deskGO.name = "CommandDeskProp";
+            deskGO.transform.position         = new Vector3(2.0f, 0f, 1.2f);
+            deskGO.transform.localEulerAngles = new Vector3(0f, -30f, 0f);
+            deskGO.transform.localScale       = Vector3.one * 0.60f;
+
+            var metalMat   = MaterialLibrary.Get("Mat_MetalDark");
+            var panelMat   = MaterialLibrary.Get("Mat_ControlSurface");
+            var displayMat = MaterialLibrary.Get("Mat_Display");
+
+            foreach (var r in deskGO.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (r.name.StartsWith("Monitor_Display"))
+                    r.sharedMaterial = displayMat ?? metalMat;
+                else if (r.name.Contains("Panel") || r.name.StartsWith("Keyboard"))
+                    r.sharedMaterial = panelMat ?? metalMat;
+                else
+                    r.sharedMaterial = metalMat;
+            }
+        }
+
+        // Sci-fi wall panel detail strip — left wall behind the cockpit seat
+        var wallFBX = AssetDatabase.LoadAssetAtPath<GameObject>(WallPanelPath);
+        if (wallFBX != null)
+        {
+            var wallGO = (GameObject)Object.Instantiate(wallFBX);
+            wallGO.name = "WallPanelDetail_L";
+            wallGO.transform.position         = new Vector3(-3.7f, 1.75f, 0.0f);
+            wallGO.transform.localEulerAngles = new Vector3(0f, 90f, 0f);
+            wallGO.transform.localScale       = Vector3.one * 0.50f;
+
+            var wMetal   = MaterialLibrary.Get("Mat_MetalDark");
+            var wPanel   = MaterialLibrary.Get("Mat_WallPanel");
+            var wDisplay = MaterialLibrary.Get("Mat_Display");
+
+            foreach (var r in wallGO.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (r.name.StartsWith("EmissiveStrip"))
+                    r.sharedMaterial = wDisplay ?? wMetal;
+                else if (r.name.StartsWith("WallPanel_Base"))
+                    r.sharedMaterial = wPanel ?? wMetal;
+                else
+                    r.sharedMaterial = wMetal;
+            }
+        }
     }
 
     // ── PBR material pass ─────────────────────────────────────────────────────
@@ -2830,6 +2889,18 @@ public static class MenuSceneBuilder
             "Speed ×1.0\nHP 80\nO2 drain ×0.7\n\nBalanced operative.\nBest O2 efficiency.",
             "Speed ×0.75\nHP 120\nO2 drain ×1.3\n\nSlow but durable.\nAbsorbs punishment."
         };
+        var portraitPaths = new[]
+        {
+            "Assets/Art/UI/Characters/Scout.full.jpeg",
+            "Assets/Art/UI/Characters/Eng.Full.jpeg",
+            "Assets/Art/UI/Characters/Tank.full.jpeg"
+        };
+        var walkPaths = new[]
+        {
+            "Assets/Art/UI/Characters/scout_walk.png",
+            "Assets/Art/UI/Characters/engineer_walk.png",
+            "Assets/Art/UI/Characters/tank_walk.png"
+        };
         var classColors = new[] { new Color(0.35f, 0.78f, 1f), new Color(0.52f, 1f, 0.38f), new Color(1f, 0.55f, 0.18f) };
         var btns = new Button[3];
 
@@ -2849,6 +2920,19 @@ public static class MenuSceneBuilder
             cardRT.offsetMin = new Vector2(4f, 4f);
             cardRT.offsetMax = new Vector2(-4f, -4f);
 
+            // Glow image (initially hidden/shown on select/hover)
+            var glowGO = new GameObject("Glow", typeof(RectTransform));
+            glowGO.transform.SetParent(cardRT, false);
+            var glowImg = glowGO.AddComponent<Image>();
+            glowImg.color = classColors[i] * 0.15f;
+            SetAnchors(glowImg.rectTransform, Vector2.zero, Vector2.one);
+            glowImg.gameObject.SetActive(false);
+
+            // Add outline to card
+            var cardOutline = cardGO.AddComponent<Outline>();
+            cardOutline.effectColor = new Color(0f, 1f, 0.53f, 0.2f);
+            cardOutline.effectDistance = new Vector2(2f, -2f);
+
             // Class name header
             var nameGO  = new GameObject("ClassName", typeof(RectTransform));
             nameGO.transform.SetParent(cardGO.transform, false);
@@ -2859,10 +2943,36 @@ public static class MenuSceneBuilder
             nameTmp.color     = classColors[i];
             nameTmp.alignment = TextAlignmentOptions.Center;
             var nameRT        = nameTmp.rectTransform;
-            nameRT.anchorMin  = new Vector2(0.04f, 0.80f);
+            nameRT.anchorMin  = new Vector2(0.04f, 0.88f);
             nameRT.anchorMax  = new Vector2(0.96f, 0.96f);
             nameRT.offsetMin  = Vector2.zero;
             nameRT.offsetMax  = Vector2.zero;
+
+            // Character Portrait Image
+            var portGO = new GameObject("Portrait", typeof(RectTransform));
+            portGO.transform.SetParent(cardGO.transform, false);
+            var portImg = portGO.AddComponent<Image>();
+            var portSprite = AssetDatabase.LoadAssetAtPath<Sprite>(portraitPaths[i]);
+            if (portSprite != null) portImg.sprite = portSprite;
+            var portRT = portImg.rectTransform;
+            portRT.anchorMin = new Vector2(0.06f, 0.46f);
+            portRT.anchorMax = new Vector2(0.94f, 0.84f);
+            portRT.offsetMin = Vector2.zero;
+            portRT.offsetMax = Vector2.zero;
+
+            // Animated RawImage
+            var animGO = new GameObject("AnimatedChar", typeof(RectTransform));
+            animGO.transform.SetParent(cardGO.transform, false);
+            var animRaw = animGO.AddComponent<RawImage>();
+            var walkTex = AssetDatabase.LoadAssetAtPath<Texture2D>(walkPaths[i]);
+            if (walkTex != null) animRaw.texture = walkTex;
+            var animRT = animRaw.rectTransform;
+            animRT.anchorMin = new Vector2(0.06f, 0.46f);
+            animRT.anchorMax = new Vector2(0.94f, 0.84f);
+            animRT.offsetMin = Vector2.zero;
+            animRT.offsetMax = Vector2.zero;
+
+            var animChar = animGO.AddComponent<AnimatedUICharacter>();
 
             // Description
             var descGO  = new GameObject("ClassDesc", typeof(RectTransform));
@@ -2870,12 +2980,12 @@ public static class MenuSceneBuilder
             var descTmp = descGO.AddComponent<TextMeshProUGUI>();
             descTmp.text      = classDescs[i];
             descTmp.font      = font;
-            descTmp.fontSize  = 14;
+            descTmp.fontSize  = 13;
             descTmp.color     = new Color(0.78f, 0.78f, 0.78f);
-            descTmp.alignment = TextAlignmentOptions.TopLeft;
+            descTmp.alignment = TextAlignmentOptions.Center;
             var descRT        = descTmp.rectTransform;
-            descRT.anchorMin  = new Vector2(0.06f, 0.38f);
-            descRT.anchorMax  = new Vector2(0.94f, 0.78f);
+            descRT.anchorMin  = new Vector2(0.06f, 0.24f);
+            descRT.anchorMax  = new Vector2(0.94f, 0.42f);
             descRT.offsetMin  = Vector2.zero;
             descRT.offsetMax  = Vector2.zero;
 
@@ -2888,7 +2998,7 @@ public static class MenuSceneBuilder
             btn.targetGraphic = btnImg;
             var btnRT  = (RectTransform)btnGO.transform;
             btnRT.anchorMin = new Vector2(0.08f, 0.06f);
-            btnRT.anchorMax = new Vector2(0.92f, 0.30f);
+            btnRT.anchorMax = new Vector2(0.92f, 0.20f);
             btnRT.offsetMin = Vector2.zero;
             btnRT.offsetMax = Vector2.zero;
 
@@ -2897,12 +3007,16 @@ public static class MenuSceneBuilder
             var btnTmp     = btnTextGO.AddComponent<TextMeshProUGUI>();
             btnTmp.text      = $"DEPLOY AS {classNames[i]}";
             btnTmp.font      = font;
-            btnTmp.fontSize  = 15;
+            btnTmp.fontSize  = 14;
             btnTmp.color     = classColors[i];
             btnTmp.alignment = TextAlignmentOptions.Center;
             FillParent(btnTmp.rectTransform);
 
             btns[i] = btn;
+
+            // Setup card controller
+            var selectionCard = cardGO.AddComponent<HeroSelectionCard>();
+            selectionCard.Setup((CrewToken.UnitType)i, cardImg, glowImg, nameTmp, animChar);
         }
 
         return btns;

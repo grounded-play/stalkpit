@@ -8,8 +8,9 @@ using UnityEngine.Rendering;
 /// </summary>
 public static class MaterialLibrary
 {
-    const string MatDir = "Assets/Materials/";
-    const string TexDir = "Assets/Art/Imports/Textures/";
+    const string MatDir  = "Assets/Materials/";
+    const string TexDir  = "Assets/Art/Imports/Textures/";
+    const string PBRDir  = TexDir + "PBR/";
 
     // ── Material definitions ─────────────────────────────────────────────────
 
@@ -19,14 +20,17 @@ public static class MaterialLibrary
         public Color baseColor;
         public Color emTint;
         public float met, smo;
+        public Vector2 tiling;
 
         public Def(string n, string bc, string nm, string mr,
-                   string em = null, Color emC = default, float met = 0.7f, float smo = 0.4f, Color bcC = default)
+                   string em = null, Color emC = default, float met = 0.7f, float smo = 0.4f,
+                   Color bcC = default, Vector2 tiling = default)
         {
             name = n; this.bc = bc; this.nm = nm; this.mr = mr; this.em = em;
             emTint = emC == default ? Color.black : emC;
             this.met = met; this.smo = smo;
-            baseColor = bcC == default ? Color.white : bcC;
+            baseColor  = bcC   == default ? Color.white  : bcC;
+            this.tiling = tiling;
         }
     }
 
@@ -40,17 +44,14 @@ public static class MaterialLibrary
             new Color(0.08f, 0.06f, 0.01f), 0.8f, 0.35f),
 
         new Def("Mat_Floor",
-            TexDir + "material_0_baseColor.jpeg",
-            TexDir + "material_0_normal.jpeg",
-            TexDir + "material_0_metallicRoughness.png",
-            null, Color.black, 0.6f, 0.3f),
+            PBRDir + "metal_plate_albedo.jpg",
+            PBRDir + "metal_plate_normal.jpg",
+            null, null, Color.black, 0.85f, 0.35f, Color.white, new Vector2(3f, 3f)),
 
         new Def("Mat_WallPanel",
-            TexDir + "panel_baseColor.png",
-            TexDir + "panel_normal.png",
-            TexDir + "panel_metallicRoughness.png",
-            TexDir + "panel_emissive.jpeg",
-            new Color(0f, 0.22f, 0.12f), 0.7f, 0.4f),
+            PBRDir + "factory_wall_albedo.jpg",
+            PBRDir + "factory_wall_normal.jpg",
+            null, null, Color.black, 0.75f, 0.2f, Color.white, new Vector2(3f, 1.75f)),
 
         new Def("Mat_MetalDark",
             TexDir + "01___Default_baseColor.jpeg",
@@ -117,6 +118,50 @@ public static class MaterialLibrary
             null,
             "Assets/SteamVR/Models/Materials/vr_glove_color.jpg",
             new Color(0.5f, 0.25f, 0f), 0.3f, 0.6f, new Color(1f, 0.7f, 0.4f)),
+
+        new Def("Mat_Glove_Neutral_Injured",
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            "Assets/SteamVR/Models/Materials/vr_glove_normal.png",
+            null, null, Color.black, 0.3f, 0.6f, new Color(0.2f, 0.2f, 0.22f)),
+
+        new Def("Mat_Glove_Scout_Injured",
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            "Assets/SteamVR/Models/Materials/vr_glove_normal.png",
+            null,
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            new Color(0f, 0.7f, 1f), 0.3f, 0.6f, new Color(0.5f, 0.85f, 1f)),
+
+        new Def("Mat_Glove_Engineer_Injured",
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            "Assets/SteamVR/Models/Materials/vr_glove_normal.png",
+            null,
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            new Color(0f, 0.5f, 0.25f), 0.3f, 0.6f, new Color(0.6f, 1f, 0.75f)),
+
+        new Def("Mat_Glove_Tank_Injured",
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            "Assets/SteamVR/Models/Materials/vr_glove_normal.png",
+            null,
+            "Assets/SteamVR/Models/Materials/vr_glove_color_injured.png",
+            new Color(0.5f, 0.25f, 0f), 0.3f, 0.6f, new Color(1f, 0.7f, 0.4f)),
+
+        new Def("Mat_Suit_Scout",
+            "Assets/Materials/scout_suit_color.png",
+            null, null,
+            "Assets/Materials/scout_suit_color.png",
+            new Color(0f, 0.7f, 1f), 0.5f, 0.5f),
+
+        new Def("Mat_Suit_Engineer",
+            "Assets/Materials/engineer_suit_color.png",
+            null, null,
+            "Assets/Materials/engineer_suit_color.png",
+            new Color(1f, 0.5f, 0f), 0.5f, 0.5f),
+
+        new Def("Mat_Suit_Tank",
+            "Assets/Materials/tank_suit_color.png",
+            null, null,
+            "Assets/Materials/tank_suit_color.png",
+            new Color(0f, 1f, 0.2f), 0.6f, 0.4f),
     };
 
     // ── Public API ────────────────────────────────────────────────────────────
@@ -130,7 +175,6 @@ public static class MaterialLibrary
         foreach (var d in Defs) Build(d);
 
         AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
         Debug.Log($"[MaterialLibrary] Created/updated {Defs.Length} PBR materials in {MatDir}");
     }
 
@@ -211,6 +255,14 @@ public static class MaterialLibrary
             else mat.DisableKeyword("_EMISSION");
         }
         else mat.DisableKeyword("_EMISSION");
+
+        if (d.tiling != Vector2.zero)
+        {
+            var t = d.tiling;
+            mat.SetTextureScale("_BaseMap", t);
+            if (mat.HasProperty("_BumpMap"))          mat.SetTextureScale("_BumpMap",          t);
+            if (mat.HasProperty("_MetallicGlossMap")) mat.SetTextureScale("_MetallicGlossMap", t);
+        }
 
         if (isNew)
             AssetDatabase.CreateAsset(mat, path);
