@@ -152,10 +152,22 @@ public static class MenuSceneBuilder
             var panelMat   = MaterialLibrary.Get("Mat_ControlSurface");
             var displayMat = MaterialLibrary.Get("Mat_Display");
 
+            int monitorIdx = 0;
             foreach (var r in deskGO.GetComponentsInChildren<MeshRenderer>())
             {
                 if (r.name.StartsWith("Monitor_Display"))
+                {
                     r.sharedMaterial = displayMat ?? metalMat;
+                    // Each monitor screen pulses independently at slightly different speeds
+                    var pulse   = r.gameObject.AddComponent<NeonPulse>();
+                    var pulseSO = new SerializedObject(pulse);
+                    pulseSO.FindProperty("speed").floatValue        = 0.55f + monitorIdx * 0.18f;
+                    pulseSO.FindProperty("minIntensity").floatValue = 0.25f;
+                    pulseSO.FindProperty("maxIntensity").floatValue = 1.6f;
+                    pulseSO.FindProperty("phaseOffset").floatValue  = monitorIdx * 1.8f;
+                    pulseSO.ApplyModifiedPropertiesWithoutUndo();
+                    monitorIdx++;
+                }
                 else if (r.name.Contains("Panel") || r.name.StartsWith("Keyboard"))
                     r.sharedMaterial = panelMat ?? metalMat;
                 else
@@ -177,10 +189,22 @@ public static class MenuSceneBuilder
             var wPanel   = MaterialLibrary.Get("Mat_WallPanel");
             var wDisplay = MaterialLibrary.Get("Mat_Display");
 
+            int stripIdx = 0;
             foreach (var r in wallGO.GetComponentsInChildren<MeshRenderer>())
             {
                 if (r.name.StartsWith("EmissiveStrip"))
+                {
                     r.sharedMaterial = wDisplay ?? wMetal;
+                    // Emissive base-strip pulses — gives the wall panel life
+                    var pulse   = r.gameObject.AddComponent<NeonPulse>();
+                    var pulseSO = new SerializedObject(pulse);
+                    pulseSO.FindProperty("speed").floatValue        = 1.1f;
+                    pulseSO.FindProperty("minIntensity").floatValue = 0.5f;
+                    pulseSO.FindProperty("maxIntensity").floatValue = 3.2f;
+                    pulseSO.FindProperty("phaseOffset").floatValue  = stripIdx * 0.9f;
+                    pulseSO.ApplyModifiedPropertiesWithoutUndo();
+                    stripIdx++;
+                }
                 else if (r.name.StartsWith("WallPanel_Base"))
                     r.sharedMaterial = wPanel ?? wMetal;
                 else
@@ -2385,6 +2409,7 @@ public static class MenuSceneBuilder
         so.FindProperty("desktopRigRoot").objectReferenceValue = desktopRoot;
         so.FindProperty("vrRigRoot").objectReferenceValue      = vrRoot;
         so.FindProperty("desktopCamera").objectReferenceValue  = desktopCam;
+        so.FindProperty("reticleSprite").objectReferenceValue  = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/UI/hud_target_reticle.png");
 
         // Wire EventSystem UI modules so MenuBoot can switch them on VR activation
         var es = Object.FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>();
@@ -2901,6 +2926,12 @@ public static class MenuSceneBuilder
             "Assets/Art/UI/Characters/engineer_walk.png",
             "Assets/Art/UI/Characters/tank_walk.png"
         };
+        var emblemPaths = new[]
+        {
+            "Assets/Art/UI/scout_class_emblem.png",
+            "Assets/Art/UI/engineer_class_emblem.png",
+            "Assets/Art/UI/tank_class_emblem.png"
+        };
         var classColors = new[] { new Color(0.35f, 0.78f, 1f), new Color(0.52f, 1f, 0.38f), new Color(1f, 0.55f, 0.18f) };
         var btns = new Button[3];
 
@@ -2959,6 +2990,18 @@ public static class MenuSceneBuilder
             portRT.anchorMax = new Vector2(0.94f, 0.84f);
             portRT.offsetMin = Vector2.zero;
             portRT.offsetMax = Vector2.zero;
+
+            // Class Emblem Icon overlay on top right of the card
+            var emblemGO = new GameObject("Emblem", typeof(RectTransform));
+            emblemGO.transform.SetParent(cardGO.transform, false);
+            var emblemImg = emblemGO.AddComponent<Image>();
+            var emblemSprite = AssetDatabase.LoadAssetAtPath<Sprite>(emblemPaths[i]);
+            if (emblemSprite != null) emblemImg.sprite = emblemSprite;
+            var emblemRT = emblemImg.rectTransform;
+            emblemRT.anchorMin = new Vector2(0.80f, 0.88f);
+            emblemRT.anchorMax = new Vector2(0.96f, 0.96f);
+            emblemRT.offsetMin = Vector2.zero;
+            emblemRT.offsetMax = Vector2.zero;
 
             // Animated RawImage
             var animGO = new GameObject("AnimatedChar", typeof(RectTransform));

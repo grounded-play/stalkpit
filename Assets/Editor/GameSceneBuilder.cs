@@ -31,7 +31,7 @@ public static class GameSceneBuilder
         var mapGen = CreateMapGenerator(DungeonOffset);
         CreateEnemySpawner(mapGen);
         var (commandTable, tacticalDisplay, orderCtrl) = CreateCommandTable(mapGen);
-        var (playerRoot, desktopCam, vrRoot, desktopRoot) = CreateRigs(TablePos, commandTable);
+        var (playerRoot, desktopCam, vrRoot, desktopRoot) = CreateRigs(TablePos, commandTable, mapGen);
 
         // Pickup templates (stored off-screen, instantiated at runtime by GameSceneManager)
         var terminal = CreateTerminalPrefab();
@@ -69,6 +69,7 @@ public static class GameSceneBuilder
         so.FindProperty("summaryQuitBtn").objectReferenceValue = summaryQuitBtn;
         so.ApplyModifiedPropertiesWithoutUndo();
 
+        SpawnDungeonSetpieces(DungeonOffset);
         CreateGamePostProcessVolume();
 
         EditorSceneManager.SaveScene(scene, ScenePath);
@@ -341,7 +342,7 @@ public static class GameSceneBuilder
         rt.offsetMax  = Vector2.zero;
     }
 
-    static (GameObject root, Camera desktopCam, GameObject vrRoot, GameObject desktopRoot) CreateRigs(Vector3 startPos, GameObject commandTable)
+    static (GameObject root, Camera desktopCam, GameObject vrRoot, GameObject desktopRoot) CreateRigs(Vector3 startPos, GameObject commandTable, MapGenerator mapGen)
     {
         var root = new GameObject("PlayerRigRoot");
         root.AddComponent<SurvivalSystem>();
@@ -381,6 +382,11 @@ public static class GameSceneBuilder
         fpsSO.FindProperty("sprintSpeed").floatValue            = 8.0f;
         fpsSO.FindProperty("sensitivity").floatValue            = 1.5f;
         fpsSO.ApplyModifiedPropertiesWithoutUndo();
+        var desktopTracker = desktopRoot.AddComponent<PlayerRoomTracker>();
+        var trackerSO = new SerializedObject(desktopTracker);
+        trackerSO.FindProperty("mapGenerator").objectReferenceValue = mapGen;
+        trackerSO.ApplyModifiedPropertiesWithoutUndo();
+
 
         // EventSystem for UI interactions
         if (Object.FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>() == null)
@@ -397,18 +403,49 @@ public static class GameSceneBuilder
 
         var xrPrefabPath = "Assets/Samples/XR Interaction Toolkit/3.4.1/Hands Interaction Demo/Prefabs/XR Origin Hands (XR Rig).prefab";
         var xrPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(xrPrefabPath);
+        GameObject inst = null;
         if (xrPrefab != null)
         {
-            var inst = (GameObject)PrefabUtility.InstantiatePrefab(xrPrefab, vrRoot.transform);
+            inst = (GameObject)PrefabUtility.InstantiatePrefab(xrPrefab, vrRoot.transform);
             inst.name = "XR Origin Hands (XR Rig)";
         }
         else
         {
-            new GameObject("[ XR Origin ]").transform.SetParent(vrRoot.transform);
+            inst = new GameObject("[ XR Origin ]");
+            inst.transform.SetParent(vrRoot.transform, false);
         }
+
+        // Add VR Torso Body primitive mesh under VR Rig Root
+        var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        body.name = "VRPlayerBody";
+        body.transform.SetParent(vrRoot.transform, false);
+        body.transform.localScale = new Vector3(0.45f, 0.62f, 0.35f); // Torso-like flattened scale
+        var col = body.GetComponent<Collider>();
+        if (col != null) Object.DestroyImmediate(col);
+
+        var bodyMgr = body.AddComponent<VRBodyManager>();
+        var bodySO = new SerializedObject(bodyMgr);
+        if (inst != null)
+        {
+            var mainCam = inst.GetComponentInChildren<Camera>();
+            if (mainCam != null)
+            {
+                bodySO.FindProperty("vrCamera").objectReferenceValue = mainCam.transform;
+            }
+        }
+        bodySO.FindProperty("defaultSuitMat").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_MetalDark.mat");
+        bodySO.FindProperty("scoutSuitMat").objectReferenceValue    = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Suit_Scout.mat");
+        bodySO.FindProperty("engineerSuitMat").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Suit_Engineer.mat");
+        bodySO.FindProperty("tankSuitMat").objectReferenceValue     = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Mat_Suit_Tank.mat");
+        bodySO.ApplyModifiedPropertiesWithoutUndo();
 
         // Add VRLocomotionManager for snap-turning and teleportation
         vrRoot.AddComponent<VRLocomotionManager>();
+
+        var vrTracker = vrRoot.AddComponent<PlayerRoomTracker>();
+        var vrTrackerSO = new SerializedObject(vrTracker);
+        vrTrackerSO.FindProperty("mapGenerator").objectReferenceValue = mapGen;
+        vrTrackerSO.ApplyModifiedPropertiesWithoutUndo();
 
         // GloveMaterialManager
         var gloveMgr = root.AddComponent<GloveMaterialManager>();
@@ -649,6 +686,16 @@ public static class GameSceneBuilder
         var panelBG   = panel.AddComponent<Image>();
         panelBG.color = new Color(0f, 0f, 0f, 0.70f);
 
+        // Heartbeat BG graph overlay
+        var heartbeatGO = new GameObject("HeartbeatBG", typeof(RectTransform));
+        heartbeatGO.transform.SetParent(panel.transform, false);
+        var hbImg = heartbeatGO.AddComponent<Image>();
+        var hbSprite = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/UI/hud_heartbeat.png");
+        if (hbSprite != null) hbImg.sprite = hbSprite;
+        hbImg.color = new Color(0f, 1f, 0.53f, 0.08f); // Faint green glow
+        FillParent(hbImg.rectTransform);
+        heartbeatGO.transform.SetSiblingIndex(1);
+
         // ── Mission timer ──
         var missionTxt = MakeVitalsLabel(panel.transform, font, "MISSION 00:00", NeonGreen,
                                          new Vector2(0.04f, 0.86f), new Vector2(0.96f, 0.97f), 17);
@@ -722,7 +769,9 @@ public static class GameSceneBuilder
         coRT.offsetMax = Vector2.zero;
 
         var coBG = countdownOverlay.AddComponent<Image>();
-        coBG.color = new Color(0f, 0f, 0f, 0.85f);
+        var dangerSprite = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/UI/hud_danger_panel.png");
+        if (dangerSprite != null) coBG.sprite = dangerSprite;
+        coBG.color = Color.white;
 
         var coBand = new GameObject("Band", typeof(RectTransform));
         coBand.transform.SetParent(countdownOverlay.transform, false);
@@ -944,6 +993,17 @@ public static class GameSceneBuilder
         bgImg.color = new Color(0f, 0.018f, 0.012f, 0.86f);
         FillParent(bg.GetComponent<RectTransform>());
 
+        // VR Wrist Heartbeat BG graph overlay
+        var vrHeartbeatGO = new GameObject("HeartbeatBG", typeof(RectTransform));
+        vrHeartbeatGO.transform.SetParent(canvasGO.transform, false);
+        var vrHbImg = vrHeartbeatGO.AddComponent<Image>();
+        var vrHbSprite = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/UI/hud_heartbeat.png");
+        if (vrHbSprite != null) vrHbImg.sprite = vrHbSprite;
+        vrHbImg.color = new Color(0f, 1f, 0.53f, 0.06f); // Faint green glow
+        var vrHbRT = vrHbImg.rectTransform;
+        FillParent(vrHbRT);
+        vrHeartbeatGO.transform.SetSiblingIndex(1);
+
         var border = new GameObject("WristPanelBorder", typeof(RectTransform));
         border.transform.SetParent(canvasGO.transform, false);
         var borderImg = border.AddComponent<Image>();
@@ -1160,6 +1220,62 @@ public static class GameSceneBuilder
         rt.offsetMin = Vector2.zero;
         rt.offsetMax = Vector2.zero;
         return img;
+    }
+
+    // Places SciWallPanel.fbx setpieces around the hub room and an adjacent room.
+    // The dungeon hub is at dungeonOrigin; cellSize=6m so adjacent rooms are ±6 on X/Z.
+    static void SpawnDungeonSetpieces(Vector3 dungeonOrigin)
+    {
+        const string WallPanelPath = "Assets/Art/3D/SciWallPanel.fbx";
+        var panelFBX = AssetDatabase.LoadAssetAtPath<GameObject>(WallPanelPath);
+        if (panelFBX == null) return;
+
+        var metalMat   = MaterialLibrary.Get("Mat_MetalDark");
+        var wallMat    = MaterialLibrary.Get("Mat_WallPanel");
+        var displayMat = MaterialLibrary.Get("Mat_Display");
+
+        // Hub room 4 walls + one adjacent room (+Z corridor), offset 0.1m off wall surface
+        var placements = new (Vector3 localPos, float rotY)[]
+        {
+            (new Vector3( 2.55f, 1.75f,  0.00f),  90f),  // hub east wall
+            (new Vector3(-2.55f, 1.75f,  0.00f), 270f),  // hub west wall
+            (new Vector3( 0.00f, 1.75f,  2.55f),   0f),  // hub north wall
+            (new Vector3( 0.00f, 1.75f, -2.55f), 180f),  // hub south wall
+            (new Vector3( 2.55f, 1.75f,  6.00f),  90f),  // corridor east
+            (new Vector3(-2.55f, 1.75f,  6.00f), 270f),  // corridor west
+        };
+
+        int idx = 0;
+        foreach (var (localPos, rotY) in placements)
+        {
+            var go = (GameObject)Object.Instantiate(panelFBX);
+            go.name = $"DungeonWallPanel_{idx++}";
+            go.transform.position         = dungeonOrigin + localPos;
+            go.transform.localEulerAngles = new Vector3(0f, rotY, 0f);
+            go.transform.localScale       = Vector3.one * 0.75f;
+
+            int stripIdx = 0;
+            foreach (var r in go.GetComponentsInChildren<MeshRenderer>())
+            {
+                string n = r.name;
+                if (n.StartsWith("EmissiveStrip"))
+                {
+                    r.sharedMaterial = displayMat != null ? displayMat : metalMat;
+                    var pulse   = r.gameObject.AddComponent<NeonPulse>();
+                    var pulseSO = new SerializedObject(pulse);
+                    pulseSO.FindProperty("speed").floatValue        = 0.9f;
+                    pulseSO.FindProperty("minIntensity").floatValue = 0.4f;
+                    pulseSO.FindProperty("maxIntensity").floatValue = 2.6f;
+                    pulseSO.FindProperty("phaseOffset").floatValue  = idx * 0.7f + stripIdx * 1.1f;
+                    pulseSO.ApplyModifiedPropertiesWithoutUndo();
+                    stripIdx++;
+                }
+                else if (n.StartsWith("WallPanel_Base"))
+                    r.sharedMaterial = wallMat != null ? wallMat : metalMat;
+                else if (metalMat != null)
+                    r.sharedMaterial = metalMat;
+            }
+        }
     }
 
     static void CreateGamePostProcessVolume()
