@@ -6,7 +6,15 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/Scenes/Splash.unity
+    guid: 659da83ed42c650b393fe1f38437ef95
+  - enabled: 1
+    path: Assets/Scenes/MainMenu.unity
+    guid: 6268a3b8ba817269a8dfe9462d45245d
+  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
+    com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 9807b0e93820c0a648886beb2974fbef, type: 2}
+    com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 5c2d3852bbd6b3398b89d466bc653bde, type: 2}
