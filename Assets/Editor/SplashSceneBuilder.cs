@@ -57,7 +57,7 @@ public static class SplashSceneBuilder
 
         EditorSceneManager.SaveScene(scene, SplashScenePath);
         SetBuildSettingsOrder();
-        AssetDatabase.Refresh();
+        AssetDatabase.SaveAssets();
         Debug.Log("[SplashSceneBuilder] Built VR-first Splash scene (dev splash + post-process).");
     }
 
@@ -150,8 +150,9 @@ public static class SplashSceneBuilder
 
         var panelL = CreatePrim(PrimitiveType.Cube, "DoorPanel_Left", doorRoot.transform, new Vector3(-1.48f, 0f, 0f), new Vector3(2.94f, 5.7f, 0.34f));
         var panelR = CreatePrim(PrimitiveType.Cube, "DoorPanel_Right", doorRoot.transform, new Vector3(1.48f, 0f, 0f), new Vector3(2.94f, 5.7f, 0.34f));
-        ApplyMat(panelL, panelMat);
-        ApplyMat(panelR, panelMat);
+        // Factory-wall PBR on panels instead of flat emissive — Blender FBX detail meshes parented below
+        SetSplashMeshPBR(panelL, "Mat_WallPanel", new Vector2(2f, 3f));
+        SetSplashMeshPBR(panelR, "Mat_WallPanel", new Vector2(2f, 3f));
 
         var glowL = CreatePrim(PrimitiveType.Cube, "GlowStrip_Left", doorRoot.transform, new Vector3(-2.92f, 0f, -0.19f), new Vector3(0.045f, 5.45f, 0.026f));
         var glowR = CreatePrim(PrimitiveType.Cube, "GlowStrip_Right", doorRoot.transform, new Vector3(2.92f, 0f, -0.19f), new Vector3(0.045f, 5.45f, 0.026f));
@@ -163,6 +164,9 @@ public static class SplashSceneBuilder
         ApplyMat(CreatePrim(PrimitiveType.Cube, "DoorFrame_Top", doorRoot.transform, new Vector3(0f, 2.98f, 0f), new Vector3(6.25f, 0.28f, 0.44f)), frameMat);
         ApplyMat(CreatePrim(PrimitiveType.Cube, "DoorFrame_Left", doorRoot.transform, new Vector3(-3.08f, 0f, 0f), new Vector3(0.18f, 5.95f, 0.44f)), frameMat);
         ApplyMat(CreatePrim(PrimitiveType.Cube, "DoorFrame_Right", doorRoot.transform, new Vector3(3.08f, 0f, 0f), new Vector3(0.18f, 5.95f, 0.44f)), frameMat);
+
+        // Blender AirlockDoor FBX — detail meshes attached to panel transforms so they slide with the door
+        AttachAirlockFBXToPanels(doorRoot.transform, panelL.transform, panelR.transform);
 
         Light lightL = CreatePointLight("DoorLight_Left",  doorRoot.transform, new Vector3(-2.2f, 0.8f, -0.55f), NeonGreen, 0.30f, 7.0f);
         Light lightR = CreatePointLight("DoorLight_Right", doorRoot.transform, new Vector3( 2.2f, 0.8f, -0.55f), NeonGreen, 0.30f, 7.0f);
@@ -219,6 +223,54 @@ public static class SplashSceneBuilder
             dust = new[] { dustL, dustR },
             steam = new[] { steamL, steamR }
         };
+    }
+
+    // Loads AirlockDoor.fbx and parents its panel sub-meshes under the primitive panel transforms
+    // so they animate when HangarDoor slides the panels open/closed.
+    // Scale factors map the Blender door (frame 3.2m w × 3.6m h) to the existing 6.25m × 5.7m splash door.
+    static void AttachAirlockFBXToPanels(Transform doorRoot, Transform panelL, Transform panelR)
+    {
+        const string Path = "Assets/Art/3D/AirlockDoor.fbx";
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(Path);
+        if (prefab == null) return;
+
+        var fbxGO = (GameObject)Object.Instantiate(prefab);
+        fbxGO.name = "AirlockDoor_FBX";
+        fbxGO.transform.SetParent(doorRoot, false);
+        // X: panelL center = 1.48m, FBX panel at ±0.725m → 1.48/0.725 = 2.041
+        // Y: panel height = 5.7m, FBX panel height = 3.2m → 5.7/3.2 = 1.781
+        // Z: panel depth = 0.34m, FBX panel depth = 0.12m → 0.34/0.12 = 2.833
+        fbxGO.transform.localScale = new Vector3(2.041f, 1.781f, 2.833f);
+
+        var metalMat   = MaterialLibrary.Get("Mat_MetalDark");
+        var panelPBR   = MaterialLibrary.Get("Mat_WallPanel");
+        var displayMat = MaterialLibrary.Get("Mat_Display");
+        foreach (var r in fbxGO.GetComponentsInChildren<MeshRenderer>())
+        {
+            string n = r.name;
+            if (n.StartsWith("DoorSeam") || n.StartsWith("WarningLight"))
+                r.sharedMaterial = displayMat != null ? displayMat : metalMat;
+            else if (n.StartsWith("DoorPanel") || n.StartsWith("PanelDetail") || n.StartsWith("Stripe"))
+                r.sharedMaterial = panelPBR != null ? panelPBR : metalMat;
+            else if (metalMat != null)
+                r.sharedMaterial = metalMat;
+        }
+
+        // Reparent panel pieces so they animate with the primitive panel transforms
+        var toLeft  = new List<Transform>();
+        var toRight = new List<Transform>();
+        foreach (Transform child in fbxGO.transform)
+        {
+            string n = child.name;
+            if (n == "DoorPanel_Left" || n == "PanelDetail_L" ||
+                n == "Stripe_L_0" || n == "Stripe_L_1" || n == "Stripe_L_2" || n == "Stripe_L_3")
+                toLeft.Add(child);
+            else if (n == "DoorPanel_Right")
+                toRight.Add(child);
+        }
+        foreach (var t in toLeft)  t.SetParent(panelL, true);
+        foreach (var t in toRight) t.SetParent(panelR, true);
+        // Remaining children (frame, seam, warning lights) stay under fbxGO → doorRoot
     }
 
     static GameObject CreateLogoAssembly()
