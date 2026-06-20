@@ -15,6 +15,13 @@ public sealed class SurvivalPickup : MonoBehaviour
     [SerializeField] float rotateSpeed = 45f;
     [SerializeField] AudioClip pickupSfx;
 
+    public void Configure(PickupType pickupType, float pickupValue, AudioClip sfx = null)
+    {
+        type = pickupType;
+        value = pickupValue;
+        pickupSfx = sfx;
+    }
+
     void Update()
     {
         transform.Rotate(Vector3.up, rotateSpeed * Time.deltaTime, Space.World);
@@ -22,7 +29,6 @@ public sealed class SurvivalPickup : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
-        // Check for player tag or components
         if (other.CompareTag("Player") || other.GetComponentInParent<CharacterController>() != null || other.GetComponentInChildren<Camera>() != null)
         {
             ApplyPickup();
@@ -44,10 +50,12 @@ public sealed class SurvivalPickup : MonoBehaviour
             GameSceneManager.Instance.AddScrap((int)value);
         }
 
-        // Play audio at parent position
         if (pickupSfx != null)
         {
-            AudioSource.PlayClipAtPoint(pickupSfx, transform.position, 1.0f);
+            if (AudioManager.Instance != null)
+                AudioManager.Instance.Play3D(pickupSfx, transform.position, 1f, 1f, 12f);
+            else
+                AudioSource.PlayClipAtPoint(pickupSfx, transform.position, 1.0f);
         }
 
         Destroy(gameObject);

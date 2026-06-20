@@ -1,7 +1,11 @@
 using System.Collections;
+using Unity.Cinemachine;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
 using UnityEngine.XR;
 using UnityEngine.XR.Management;
+using UnityEngine.XR.Interaction.Toolkit.UI;
 using XRInputDevice = UnityEngine.XR.InputDevice;
 
 // Lightweight boot manager for the menu scene.
@@ -17,6 +21,11 @@ public sealed class MenuBoot : MonoBehaviour
     [Header("Camera")]
     public Camera desktopCamera;
 
+    [Header("VR UI")]
+    public XRUIInputModule          xrInputModule;
+    public InputSystemUIInputModule desktopInputModule;
+    public CinemachineBrain         cinemachineBrain;
+
     IEnumerator Start()
     {
         // Desktop rig is on by default — cursor immediately visible for menu.
@@ -25,8 +34,12 @@ public sealed class MenuBoot : MonoBehaviour
 
         if (desktopCamera != null)
         {
-            desktopCamera.gameObject.AddComponent<MenuDesktopMouseLook>();
-            desktopCamera.gameObject.AddComponent<DesktopReticleInteraction>();
+            // Only add mouse-look if the scene builder didn't already wire CockpitMouseLook
+            var camGO = desktopCamera.gameObject;
+            if (camGO.GetComponent<CockpitMouseLook>() == null && camGO.GetComponent<MenuDesktopMouseLook>() == null)
+                camGO.AddComponent<MenuDesktopMouseLook>();
+            if (camGO.GetComponent<DesktopReticleInteraction>() == null)
+                camGO.AddComponent<DesktopReticleInteraction>();
         }
 
         // Attempt XR loader init in the background (doesn't block rendering).
@@ -66,6 +79,14 @@ public sealed class MenuBoot : MonoBehaviour
                 if (vrRigRoot)      vrRigRoot.SetActive(true);
                 if (desktopRigRoot) desktopRigRoot.SetActive(false);
                 Cursor.visible = false;
+
+                // Disable Cinemachine so it doesn't compete with XR camera pose
+                if (cinemachineBrain != null) cinemachineBrain.enabled = false;
+
+                // Switch UI input modules: XR on, desktop off
+                if (xrInputModule     != null) xrInputModule.enabled     = true;
+                if (desktopInputModule != null) desktopInputModule.enabled = false;
+
                 Debug.Log("[MenuBoot] VR detected — switched to VR rig.");
                 yield break;
             }

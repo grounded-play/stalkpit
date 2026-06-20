@@ -1,9 +1,12 @@
 using System.Collections.Generic;
 using System.Linq;
+using TMPro;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
 
 public static class SplashSceneBuilder
 {
@@ -26,9 +29,15 @@ public static class SplashSceneBuilder
         public ParticleSystem[] steam;
     }
 
+    const string SplashPostProcessPath = "Assets/Settings/SplashPostProcess.asset";
+    const string FontAssetPath         = "Assets/Fonts/Orbitron-Regular SDF.asset";
+    const string FontAssetPathTMPRes   = "Assets/TextMesh Pro/Resources/Fonts & Materials/Orbitron-Regular SDF.asset";
+
     [MenuItem("StalkPit/Build Splash Scene")]
     public static void BuildSplashScene()
     {
+        MaterialLibrary.Refresh();
+
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         EditorSceneManager.SaveScene(scene, SplashScenePath);
 
@@ -39,14 +48,17 @@ public static class SplashSceneBuilder
         Light[] ambientLights = CreateLighting();
         ParticleSystem ambientDust = CreateAmbientDust();
         CreateCamera();
+        CreatePostProcessVolume();
         LoadingScreenController loading = CreateLoadingRig();
         CreateTransitionRuntime(loading);
-        CreateSplashSequenceRoot(doorRig.door, logoRoot, ambientLights, ambientDust);
+        CreateAudioManager();
+        CanvasGroup devSplash = CreateDevSplashOverlay();
+        CreateSplashSequenceRoot(doorRig.door, logoRoot, ambientLights, ambientDust, devSplash);
 
         EditorSceneManager.SaveScene(scene, SplashScenePath);
         SetBuildSettingsOrder();
         AssetDatabase.Refresh();
-        Debug.Log("[SplashSceneBuilder] Built VR-first Splash scene and build-settings order.");
+        Debug.Log("[SplashSceneBuilder] Built VR-first Splash scene (dev splash + post-process).");
     }
 
     static void SetupRenderSettings()
@@ -63,21 +75,68 @@ public static class SplashSceneBuilder
     static void CreateEnvironment()
     {
         var envRoot = new GameObject("VR_Industrial_Antechamber");
-        Material wallMat = MakeLitMaterial(DarkMetal, 0.55f, 0.42f);
-        Material floorMat = MakeLitMaterial(new Color(0.025f, 0.028f, 0.032f, 1f), 0.72f, 0.32f);
         Material trimMat = MakeEmissiveMaterial(new Color(0f, 0.08f, 0.04f, 1f), NeonGreen * 1.6f);
+        Material blueTrimMat = MakeEmissiveMaterial(new Color(0f, 0.03f, 0.06f, 1f), new Color(0f, 0.55f, 0.9f) * 1.4f);
 
-        ApplyMat(CreatePrim(PrimitiveType.Cube, "Floor", envRoot.transform, new Vector3(0f, -0.02f, 0f), new Vector3(8f, 0.04f, 12f)), floorMat);
-        ApplyMat(CreatePrim(PrimitiveType.Cube, "Ceiling", envRoot.transform, new Vector3(0f, 5.2f, 0f), new Vector3(8f, 0.08f, 12f)), wallMat);
-        ApplyMat(CreatePrim(PrimitiveType.Cube, "Wall_Left", envRoot.transform, new Vector3(-4f, 2.6f, 0f), new Vector3(0.12f, 5.2f, 12f)), wallMat);
-        ApplyMat(CreatePrim(PrimitiveType.Cube, "Wall_Right", envRoot.transform, new Vector3(4f, 2.6f, 0f), new Vector3(0.12f, 5.2f, 12f)), wallMat);
-        ApplyMat(CreatePrim(PrimitiveType.Cube, "Wall_Back", envRoot.transform, new Vector3(0f, 2.6f, -6f), new Vector3(8f, 5.2f, 0.12f)), wallMat);
+        var floor   = CreatePrim(PrimitiveType.Cube, "Floor",      envRoot.transform, new Vector3(0f, -0.02f, 0f), new Vector3(8f, 0.04f, 12f));
+        var ceiling = CreatePrim(PrimitiveType.Cube, "Ceiling",    envRoot.transform, new Vector3(0f, 5.2f,  0f),  new Vector3(8f, 0.08f, 12f));
+        var wallL   = CreatePrim(PrimitiveType.Cube, "Wall_Left",  envRoot.transform, new Vector3(-4f, 2.6f, 0f), new Vector3(0.12f, 5.2f, 12f));
+        var wallR   = CreatePrim(PrimitiveType.Cube, "Wall_Right", envRoot.transform, new Vector3( 4f, 2.6f, 0f), new Vector3(0.12f, 5.2f, 12f));
+        var wallB   = CreatePrim(PrimitiveType.Cube, "Wall_Back",  envRoot.transform, new Vector3(0f, 2.6f, -6f), new Vector3(8f, 5.2f, 0.12f));
 
+        // PBR textures — tiling chosen so panels read at ~1 m² density
+        SetSplashMeshPBR(floor,   "Mat_Floor",     new Vector2(8f, 12f));
+        SetSplashMeshPBR(ceiling, "Mat_WallPanel", new Vector2(8f,  8f));
+        SetSplashMeshPBR(wallL,   "Mat_WallPanel", new Vector2(8f,  3f));
+        SetSplashMeshPBR(wallR,   "Mat_WallPanel", new Vector2(8f,  3f));
+        SetSplashMeshPBR(wallB,   "Mat_WallPanel", new Vector2(5f,  3f));
+
+        // Neon floor runways and wall trim (emissive geometry — source of the glow, not lights)
         for (int i = -1; i <= 1; i += 2)
         {
             ApplyMat(CreatePrim(PrimitiveType.Cube, "FloorRunway_" + i, envRoot.transform, new Vector3(i * 1.55f, 0.015f, -0.6f), new Vector3(0.035f, 0.018f, 9.4f)), trimMat);
-            ApplyMat(CreatePrim(PrimitiveType.Cube, "WallTrim_" + i, envRoot.transform, new Vector3(i * 3.92f, 2.1f, -0.4f), new Vector3(0.018f, 0.045f, 9.0f)), trimMat);
+            ApplyMat(CreatePrim(PrimitiveType.Cube, "WallTrim_" + i,    envRoot.transform, new Vector3(i * 3.92f, 2.1f, -0.4f),  new Vector3(0.018f, 0.045f, 9.0f)), trimMat);
         }
+
+        // Mid-wall horizontal panel dividers — break up the 5 m flat wall faces
+        for (int i = -1; i <= 1; i += 2)
+        {
+            // At 1.8 m height (lower third) on side walls
+            ApplyMat(CreatePrim(PrimitiveType.Cube, "WallMidStrip_" + i, envRoot.transform,
+                new Vector3(i * 3.94f, 1.8f, -0.4f), new Vector3(0.04f, 0.025f, 10.0f)), blueTrimMat);
+            // At 4.0 m height (upper band) on side walls
+            ApplyMat(CreatePrim(PrimitiveType.Cube, "WallUpperStrip_" + i, envRoot.transform,
+                new Vector3(i * 3.94f, 4.0f, -0.4f), new Vector3(0.04f, 0.020f, 10.0f)), trimMat);
+        }
+
+        // Vertical structural posts at regular intervals along each side wall
+        for (int p = -2; p <= 2; p++)
+        {
+            float postZ = p * 2.2f;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var post = CreatePrim(PrimitiveType.Cube, "WallPost_" + side + "_" + p, envRoot.transform,
+                    new Vector3(side * 3.86f, 2.6f, postZ), new Vector3(0.10f, 5.0f, 0.09f));
+                SetSplashMeshPBR(post, "Mat_MetalDark", new Vector2(0.08f, 3.0f));
+            }
+        }
+
+        // Ceiling edge strips
+        ApplyMat(CreatePrim(PrimitiveType.Cube, "CeilEdge_L", envRoot.transform, new Vector3(-3.94f, 5.16f, -0.4f), new Vector3(0.04f, 0.018f, 10.0f)), blueTrimMat);
+        ApplyMat(CreatePrim(PrimitiveType.Cube, "CeilEdge_R", envRoot.transform, new Vector3( 3.94f, 5.16f, -0.4f), new Vector3(0.04f, 0.018f, 10.0f)), blueTrimMat);
+    }
+
+    static void SetSplashMeshPBR(GameObject go, string matName, Vector2 tiling)
+    {
+        if (go == null) return;
+        var baseMat = MaterialLibrary.Get(matName);
+        if (baseMat == null) return;
+        var inst = new Material(baseMat);
+        inst.SetTextureScale("_BaseMap", tiling);
+        if (inst.HasProperty("_BumpMap"))          inst.SetTextureScale("_BumpMap",          tiling);
+        if (inst.HasProperty("_MetallicGlossMap")) inst.SetTextureScale("_MetallicGlossMap", tiling);
+        if (inst.IsKeywordEnabled("_EMISSION"))    inst.SetTextureScale("_EmissionMap",       tiling);
+        go.GetComponent<MeshRenderer>().sharedMaterial = inst;
     }
 
     static DoorRig CreateHangarDoor(string name, Vector3 worldPosition, bool registerAsEntry, bool openOnStart)
@@ -105,9 +164,9 @@ public static class SplashSceneBuilder
         ApplyMat(CreatePrim(PrimitiveType.Cube, "DoorFrame_Left", doorRoot.transform, new Vector3(-3.08f, 0f, 0f), new Vector3(0.18f, 5.95f, 0.44f)), frameMat);
         ApplyMat(CreatePrim(PrimitiveType.Cube, "DoorFrame_Right", doorRoot.transform, new Vector3(3.08f, 0f, 0f), new Vector3(0.18f, 5.95f, 0.44f)), frameMat);
 
-        Light lightL = CreatePointLight("DoorLight_Left", doorRoot.transform, new Vector3(-2.2f, 0.8f, -0.55f), NeonGreen, 0.65f, 4.2f);
-        Light lightR = CreatePointLight("DoorLight_Right", doorRoot.transform, new Vector3(2.2f, 0.8f, -0.55f), NeonGreen, 0.65f, 4.2f);
-        Light backlight = CreatePointLight("DoorBacklight", doorRoot.transform, new Vector3(0f, 1.2f, 0.75f), NeonCyan, 0.55f, 5.5f);
+        Light lightL = CreatePointLight("DoorLight_Left",  doorRoot.transform, new Vector3(-2.2f, 0.8f, -0.55f), NeonGreen, 0.30f, 7.0f);
+        Light lightR = CreatePointLight("DoorLight_Right", doorRoot.transform, new Vector3( 2.2f, 0.8f, -0.55f), NeonGreen, 0.30f, 7.0f);
+        Light backlight = CreatePointLight("DoorBacklight", doorRoot.transform, new Vector3(0f, 1.2f, 0.75f),     NeonCyan,  0.25f, 8.0f);
 
         ParticleSystem dustL = CreateBurstParticles("DoorDust_Left", doorRoot.transform, new Vector3(-2.5f, -2.4f, -0.45f), 34, 0.9f, new Color(0f, 1f, 0.48f, 0.42f));
         ParticleSystem dustR = CreateBurstParticles("DoorDust_Right", doorRoot.transform, new Vector3(2.5f, -2.4f, -0.45f), 34, 0.9f, new Color(0f, 1f, 0.48f, 0.42f));
@@ -182,9 +241,10 @@ public static class SplashSceneBuilder
             ApplyMat(bar, barMat);
         }
 
-        CreateText("StalkPit_Text", logoRoot.transform, "STALKPIT", new Vector3(0f, -1.46f, 0f), 48, NeonGreen);
-        CreateText("Subtitle_Text", logoRoot.transform, "VR COMMAND SYSTEM", new Vector3(0f, -2.0f, 0f), 22, new Color(0.62f, 1f, 0.72f, 1f));
-        CreateText("LoadingHint_Text", logoRoot.transform, "HUNKER BUNKER AIRLOCK ONLINE", new Vector3(0f, -2.38f, 0f), 16, new Color(0.34f, 0.95f, 1f, 1f));
+        // TMP 3D (world-space) — fontSize ~0.1 world-units per point; tune values when rebuilding
+        CreateText("StalkPit_Text",    logoRoot.transform, "STALKPIT",                    new Vector3(0f, -1.46f, 0f), 16f, NeonGreen);
+        CreateText("Subtitle_Text",    logoRoot.transform, "VR COMMAND SYSTEM",            new Vector3(0f, -2.0f,  0f),  7f, new Color(0.62f, 1f,    0.72f, 1f));
+        CreateText("LoadingHint_Text", logoRoot.transform, "HUNKER BUNKER AIRLOCK ONLINE", new Vector3(0f, -2.38f, 0f),  5f, new Color(0.34f, 0.95f, 1f,    1f));
         return logoRoot;
     }
 
@@ -244,6 +304,134 @@ public static class SplashSceneBuilder
         cam.nearClipPlane = 0.01f;
         cam.fieldOfView = 72f;
         camGO.AddComponent<AudioListener>();
+
+        // Enable URP post-processing so Bloom/Vignette can fire on this camera.
+        var urpData = camGO.AddComponent<UniversalAdditionalCameraData>();
+        urpData.renderPostProcessing = true;
+
+        // SplashBoot detects VR early; result stored in SplashBoot.IsVR for downstream scenes.
+        var bootstrapGO = new GameObject("SplashBootstrap");
+        bootstrapGO.AddComponent<SplashBoot>();
+    }
+
+    static void CreatePostProcessVolume()
+    {
+        // Bloom makes neon emissive geometry actually glow. Without it emissives look flat.
+        var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+        profile.name = "SplashPostProcess";
+
+        var bloom = profile.Add<Bloom>(false);
+        bloom.active = true;
+        bloom.intensity.overrideState = true;
+        bloom.intensity.value = 1.4f;
+        bloom.threshold.overrideState = true;
+        bloom.threshold.value = 0.62f;
+        bloom.scatter.overrideState = true;
+        bloom.scatter.value = 0.72f;
+        bloom.highQualityFiltering.overrideState = true;
+        bloom.highQualityFiltering.value = true;
+
+        var vignette = profile.Add<Vignette>(false);
+        vignette.active = true;
+        vignette.intensity.overrideState = true;
+        vignette.intensity.value = 0.42f;
+        vignette.smoothness.overrideState = true;
+        vignette.smoothness.value = 0.60f;
+
+        var tonemapping = profile.Add<Tonemapping>(false);
+        tonemapping.active = true;
+        tonemapping.mode.overrideState = true;
+        tonemapping.mode.value = TonemappingMode.ACES;
+
+        // Remove stale asset if present, then save fresh.
+        if (AssetDatabase.LoadAssetAtPath<VolumeProfile>(SplashPostProcessPath) != null)
+            AssetDatabase.DeleteAsset(SplashPostProcessPath);
+        AssetDatabase.CreateAsset(profile, SplashPostProcessPath);
+        AssetDatabase.SaveAssets();
+
+        var volGO = new GameObject("PostProcessVolume");
+        var vol = volGO.AddComponent<Volume>();
+        vol.isGlobal = true;
+        vol.priority = 10f;
+        vol.sharedProfile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(SplashPostProcessPath);
+    }
+
+    static CanvasGroup CreateDevSplashOverlay()
+    {
+        // Screen Space - Overlay renders on top of VRFadeController's black quad,
+        // so this shows during the initial black-screen period before the 3D world fades in.
+        var canvasGO = new GameObject("DevSplashOverlay", typeof(RectTransform));
+        var canvas = canvasGO.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 100;
+
+        var scaler = canvasGO.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+        scaler.matchWidthOrHeight = 0.5f;
+
+        canvasGO.AddComponent<GraphicRaycaster>();
+
+        var group = canvasGO.AddComponent<CanvasGroup>();
+        group.alpha = 0f;
+        group.interactable = false;
+        group.blocksRaycasts = false;
+
+        var rt = canvasGO.GetComponent<RectTransform>();
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+
+        // Solid black background behind the text
+        var bgGO = new GameObject("DevSplashBg", typeof(RectTransform));
+        bgGO.transform.SetParent(canvasGO.transform, false);
+        var bgRT = bgGO.GetComponent<RectTransform>();
+        bgRT.anchorMin = Vector2.zero;
+        bgRT.anchorMax = Vector2.one;
+        bgRT.offsetMin = Vector2.zero;
+        bgRT.offsetMax = Vector2.zero;
+        var bgImg = bgGO.AddComponent<Image>();
+        bgImg.color = Color.black;
+
+        TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath)
+                          ?? AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPathTMPRes)
+                          ?? TMP_Settings.defaultFontAsset;
+
+        // Studio name — neon green Orbitron
+        var titleGO = new GameObject("DevSplashTitle", typeof(RectTransform));
+        titleGO.transform.SetParent(canvasGO.transform, false);
+        var titleRT = titleGO.GetComponent<RectTransform>();
+        titleRT.anchorMin = new Vector2(0.1f, 0.46f);
+        titleRT.anchorMax = new Vector2(0.9f, 0.64f);
+        titleRT.offsetMin = Vector2.zero;
+        titleRT.offsetMax = Vector2.zero;
+        var titleTMP = titleGO.AddComponent<TextMeshProUGUI>();
+        titleTMP.text = "ANTIGRAVITY INTERACTIVE";
+        titleTMP.font = font;
+        titleTMP.fontSize = 68;
+        titleTMP.alignment = TextAlignmentOptions.Center;
+        titleTMP.color = new Color(0f, 1f, 0.53f, 1f);
+        titleTMP.enableAutoSizing = false;
+
+        // "presents" subtitle — soft green-white
+        var subGO = new GameObject("DevSplashSub", typeof(RectTransform));
+        subGO.transform.SetParent(canvasGO.transform, false);
+        var subRT = subGO.GetComponent<RectTransform>();
+        subRT.anchorMin = new Vector2(0.3f, 0.36f);
+        subRT.anchorMax = new Vector2(0.7f, 0.45f);
+        subRT.offsetMin = Vector2.zero;
+        subRT.offsetMax = Vector2.zero;
+        var subTMP = subGO.AddComponent<TextMeshProUGUI>();
+        subTMP.text = "presents";
+        subTMP.font = font;
+        subTMP.fontSize = 28;
+        subTMP.alignment = TextAlignmentOptions.Center;
+        subTMP.color = new Color(0.60f, 0.72f, 0.66f, 1f);
+        subTMP.fontStyle = FontStyles.Italic;
+
+        return group;
     }
 
     static LoadingScreenController CreateLoadingRig()
@@ -260,7 +448,7 @@ public static class SplashSceneBuilder
         var fill = CreatePrim(PrimitiveType.Cube, "LoadingFill", root.transform, new Vector3(0f, -0.14f, -0.085f), new Vector3(2.02f, 0.052f, 0.055f));
         ApplyMat(fill, fillMat);
 
-        TextMesh loadingText = CreateText("LoadingText", root.transform, "LOADING", new Vector3(0f, 0.12f, -0.08f), 22, NeonGreen);
+        TextMeshPro loadingText = CreateText("LoadingText", root.transform, "LOADING", new Vector3(0f, 0.12f, -0.08f), 7f, NeonGreen);
         var loadingLight = CreatePointLight("LoadingPulseLight", root.transform, new Vector3(0f, 0.08f, -0.45f), NeonGreen, 0.8f, 3.4f);
         ParticleSystem particles = CreateSteamParticles("LoadingScanParticles", root.transform, new Vector3(0f, -0.1f, -0.2f));
 
@@ -285,7 +473,30 @@ public static class SplashSceneBuilder
         SetString(manager, "loadingLabel", "PRESSURIZING AIRLOCK");
     }
 
-    static void CreateSplashSequenceRoot(HangarDoor exitDoor, GameObject logoRoot, Light[] splashLights, ParticleSystem ambientParticles)
+    static void CreateAudioManager()
+    {
+        var go = new GameObject("AudioManager");
+        var audioMgr = go.AddComponent<AudioManager>();
+
+        var audioMgrSO = new SerializedObject(audioMgr);
+        audioMgrSO.FindProperty("uiHoverClip").objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_hover1.wav");
+        audioMgrSO.FindProperty("uiClickClip").objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_click_confirm1.wav");
+        audioMgrSO.FindProperty("uiErrorClip").objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_error1.wav");
+        audioMgrSO.FindProperty("uiTypingClip").objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_typing1.wav");
+        audioMgrSO.FindProperty("uiBootClip").objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_boot.wav");
+        audioMgrSO.FindProperty("menuThemeClip").objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/NewTrack1.mp3");
+        audioMgrSO.FindProperty("menuThemeVolume").floatValue = 0.62f;
+        audioMgrSO.FindProperty("playMenuThemeOnMenuScene").boolValue = true;
+        audioMgrSO.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    static void CreateSplashSequenceRoot(HangarDoor exitDoor, GameObject logoRoot, Light[] splashLights, ParticleSystem ambientParticles, CanvasGroup devSplashGroup)
     {
         var go = new GameObject("SplashSequenceRoot");
         var sequence = go.AddComponent<SplashSequence>();
@@ -294,14 +505,16 @@ public static class SplashSceneBuilder
         musicSource.spatialBlend = 0f;
         musicSource.volume = 0.7f;
 
+        SetObject(sequence, "devSplashGroup", devSplashGroup);
         SetObject(sequence, "exitDoor", exitDoor);
         SetString(sequence, "nextScene", "MainMenu");
+        SetBool(sequence, "skipInEditor", true);
         SetFloat(sequence, "titleHoldDuration", 1.7f);
         SetFloat(sequence, "logoDuration", 1.25f);
         SetObject(sequence, "logoRoot", logoRoot.transform);
         SetObjectArray(sequence, "splashLights", splashLights);
         SetObject(sequence, "ambientParticles", ambientParticles);
-        SetObjectArray(sequence, "subtitleTexts", logoRoot.GetComponentsInChildren<TextMesh>());
+        SetObjectArray(sequence, "subtitleTexts", logoRoot.GetComponentsInChildren<TextMeshPro>());
         SetObject(sequence, "musicSource", musicSource);
         SetObject(sequence, "introMusic", AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_boot.wav"));
     }
@@ -334,18 +547,26 @@ public static class SplashSceneBuilder
         return go;
     }
 
-    static TextMesh CreateText(string name, Transform parent, string text, Vector3 localPos, int fontSize, Color color)
+    // Returns TextMeshPro (3D world-space). fontSize is in TMP "points" where ~0.1 pt = 1 world-unit.
+    // Typical values: 16 = large logo, 7 = subtitle, 5 = hint. Tune after scene rebuild.
+    static TextMeshPro CreateText(string name, Transform parent, string text, Vector3 localPos, float fontSize, Color color)
     {
         var go = new GameObject(name);
         go.transform.SetParent(parent, false);
         go.transform.localPosition = localPos;
-        var tm = go.AddComponent<TextMesh>();
-        tm.text = text;
-        tm.fontSize = fontSize;
-        tm.color = color;
-        tm.anchor = TextAnchor.MiddleCenter;
-        tm.alignment = TextAlignment.Center;
-        return tm;
+        var tmp = go.AddComponent<TextMeshPro>();
+        tmp.text      = text;
+        tmp.fontSize  = fontSize;
+        tmp.color     = color;
+        tmp.alignment = TextAlignmentOptions.Center;
+        tmp.alpha     = 0f; // faded in by SplashSequence
+
+        TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath)
+                          ?? AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPathTMPRes)
+                          ?? TMP_Settings.defaultFontAsset;
+        if (font != null) tmp.font = font;
+
+        return tmp;
     }
 
     static ParticleSystem CreateBurstParticles(string name, Transform parent, Vector3 localPos, short count, float speed, Color color)

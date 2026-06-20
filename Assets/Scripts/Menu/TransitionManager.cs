@@ -33,6 +33,9 @@ public sealed class TransitionManager : MonoBehaviour
     {
         _inTransition = true;
 
+        if (AudioManager.Instance != null)
+            AudioManager.Instance.StopMenuTheme(1.2f);
+
         if (doorController != null)
         {
             doorController.CloseDoors();

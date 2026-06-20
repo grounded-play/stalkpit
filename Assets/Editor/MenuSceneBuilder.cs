@@ -1,5 +1,8 @@
 using System.IO;
+using TMPro;
+using Unity.Cinemachine;
 using UnityEditor;
+using UnityEditor.Events;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -8,25 +11,35 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.UI;
-using TMPro;
-using Unity.Cinemachine;
 
 public static class MenuSceneBuilder
 {
-    const string ScenePath     = "Assets/Scenes/MainMenu.unity";
-    const string ScanlinePath  = "Assets/Art/UI/ScanlinesTex.asset";
-    const string FontAssetPath = "Assets/Fonts/Orbitron-Regular SDF.asset";
+    const string ScenePath          = "Assets/Scenes/MainMenu.unity";
+    const string ScanlinePath       = "Assets/Art/UI/ScanlinesTex.asset";
+    const string FontAssetPath      = "Assets/Fonts/Orbitron-Regular SDF.asset";
+    const string AirlockTexPath     = "Assets/Art/UI/Generated/hunker_bunker_airlock_status.png";
+    const string ScrapTexPath       = "Assets/Art/UI/Generated/scrap_collector_display.png";
+    const string TranslinkTexPath   = "Assets/Art/UI/Generated/mothership_translink_decryption.png";
+    const string OxygenDecalTexPath = "Assets/Art/UI/Generated/oxygen_refill_decal.png";
 
     static readonly Color NeonGreen    = new Color(0.00f, 1.00f, 0.53f, 1f);
     static readonly Color NeonGreenDim = new Color(0.00f, 0.35f, 0.18f, 1f);
-    static readonly Color ScreenBg     = new Color(0.010f, 0.028f, 0.012f, 1f);
     static readonly Color DeskColor    = new Color(0.055f, 0.055f, 0.060f, 1f);
+
+    struct SettingsRefs
+    {
+        public Button qualityRow, musicVolumeRow, sfxVolumeRow, sensRow, fullscreenRow, saveButton, backButton;
+        public TextMeshProUGUI qualityVal, musicVolumeVal, sfxVolumeVal, sensVal, fullscreenVal;
+    }
 
     // -------------------------------------------------------------------------
 
     [MenuItem("StalkPit/Build Menu Scene")]
     public static void BuildMenuScene()
     {
+        // Ensure PBR material assets exist before building
+        MaterialLibrary.Refresh();
+
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
         SetupEnvironment();
@@ -39,6 +52,11 @@ public static class MenuSceneBuilder
         CreateCockpitScreens();
         CreateBootstrap(desktopCam, vrRigRoot, desktopRigRoot, canvas);
         SetupAudioSystem();
+        CreateMenuPostProcessVolume();
+
+        // Post-process: apply PBR textures to all named geometry, then add dramatic lighting
+        ApplyPBRMaterials();
+        AddDramaticLighting();
 
         EditorSceneManager.SaveScene(scene, ScenePath);
         AssetDatabase.Refresh();
@@ -52,27 +70,27 @@ public static class MenuSceneBuilder
     static void SetupEnvironment()
     {
         RenderSettings.ambientMode  = AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.02f, 0.04f, 0.03f);
+        RenderSettings.ambientLight = new Color(0.03f, 0.05f, 0.04f);
         RenderSettings.fog          = true;
-        RenderSettings.fogColor     = new Color(0.01f, 0.02f, 0.01f);
+        RenderSettings.fogColor     = new Color(0.01f, 0.02f, 0.015f);
         RenderSettings.fogMode      = FogMode.Exponential;
-        RenderSettings.fogDensity   = 0.06f;
+        RenderSettings.fogDensity   = 0.04f;   // slightly lighter fog so far walls read
         RenderSettings.skybox       = null;
 
-        // Dim overhead directional
-        var dirGO = new GameObject("CeilingLight");
+        // Very dim directional to give basic shadow directionality (PBR normals need light direction)
+        var dirGO = new GameObject("CeilingDirectional");
         var dir   = dirGO.AddComponent<Light>();
         dir.type      = LightType.Directional;
-        dir.color     = new Color(0.4f, 0.5f, 0.45f);
+        dir.color     = new Color(0.5f, 0.65f, 0.58f);
         dir.intensity = 0.12f;
-        dirGO.transform.rotation = Quaternion.Euler(75f, 0f, 0f);
+        dirGO.transform.rotation = Quaternion.Euler(52f, -22f, 0f);
 
-        // Neon underglow beneath monitor — kept low so light doesn't bleed onto canvas
-        AddPointLight("NeonUnderglow",  new Vector3(0f, 0.78f, 1.16f),
-                       new Color(0f, 1f, 0.5f), 1.8f, 0.9f);
-        // Back rim behind monitor
-        AddPointLight("MonitorRimLight", new Vector3(0f, 1.12f, 1.48f),
-                       new Color(0f, 0.8f, 0.4f), 0.6f, 0.5f);
+        // Monitor fill — soft enough to feed bloom without blowing out the housing face
+        AddPointLight("NeonUnderglow",   new Vector3(0f, 0.78f, 1.16f),
+                       new Color(0f, 1f, 0.5f), 0.85f, 2.2f);
+        // Rim behind monitor — keeps monitor housing from going pitch black
+        AddPointLight("MonitorRimLight", new Vector3(0f, 1.12f, 1.58f),
+                       new Color(0f, 0.9f, 0.45f), 0.30f, 1.6f);
 
         // Room floor
         var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
@@ -112,6 +130,120 @@ public static class MenuSceneBuilder
         SetMeshEmissive(monitor, new Color(0.06f, 0.06f, 0.06f), NeonGreenDim * 0.4f);
     }
 
+    // ── PBR material pass ─────────────────────────────────────────────────────
+
+    // Creates a per-object material instance with the given UV tiling,
+    // sourced from the named MaterialLibrary asset.
+    static void SetMeshPBR(GameObject go, string matName, Vector2 tiling)
+    {
+        if (go == null) return;
+        var baseMat = MaterialLibrary.Get(matName);
+        if (baseMat == null) return;
+
+        var inst = new Material(baseMat);
+        inst.SetTextureScale("_BaseMap", tiling);
+        if (inst.HasProperty("_BumpMap"))          inst.SetTextureScale("_BumpMap",          tiling);
+        if (inst.HasProperty("_MetallicGlossMap")) inst.SetTextureScale("_MetallicGlossMap", tiling);
+        if (inst.IsKeywordEnabled("_EMISSION"))    inst.SetTextureScale("_EmissionMap",      tiling);
+        go.GetComponent<MeshRenderer>().sharedMaterial = inst;
+    }
+
+    // Walk every GameObject in the scene by name and apply PBR materials.
+    // This runs AFTER all geometry has been created so it doesn't interfere with creation logic.
+    static void ApplyPBRMaterials()
+    {
+        // Named singletons
+        SetMeshPBR(GameObject.Find("Floor"),            "Mat_Floor",          new Vector2(14, 14));
+        SetMeshPBR(GameObject.Find("DeskSurface"),      "Mat_Desk",           new Vector2(1.5f, 0.7f));
+        SetMeshPBR(GameObject.Find("MonitorHousing"),   "Mat_Display",        new Vector2(1f,   1f));
+        SetMeshPBR(GameObject.Find("MonitorStand"),     "Mat_MetalDark",      new Vector2(0.1f, 0.1f));
+        SetMeshPBR(GameObject.Find("MonitorStandBase"), "Mat_MetalDark",      new Vector2(0.2f, 0.15f));
+
+        // Apply to ConsoleLeft/Right surface child
+        ApplyToChild("ConsoleLeft",  "Surface", "Mat_ControlSurface", new Vector2(0.5f, 0.6f));
+        ApplyToChild("ConsoleRight", "Surface", "Mat_ControlSurface", new Vector2(0.5f, 0.6f));
+
+        // Apply to every matching-named object in the scene (handles duplicates like 8x LowerArmor)
+        var all = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
+        foreach (var r in all)
+        {
+            switch (r.name)
+            {
+                case "DeskLeg":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.1f, 0.75f)); break;
+                case "LowerArmor":
+                    SetMeshPBR(r.gameObject, "Mat_WallPanel",      new Vector2(2f,   0.7f));  break;
+                case "UpperArmor":
+                    SetMeshPBR(r.gameObject, "Mat_WallPanel",      new Vector2(2f,   0.5f));  break;
+                case "LeftVerticalPost":
+                case "RightVerticalPost":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.1f, 2f));    break;
+                case "CenterVerticalRib":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.05f, 0.7f)); break;
+                case "Seat":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.5f, 0.4f)); break;
+                case "Back":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.5f, 0.9f)); break;
+                case "Headrest":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.25f, 0.2f)); break;
+                case "ArmL": case "ArmR":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.06f, 0.4f)); break;
+                case "ArmSuppL": case "ArmSuppR":
+                    SetMeshPBR(r.gameObject, "Mat_MetalDark",      new Vector2(0.05f, 0.3f)); break;
+                case "AngledLowerArmorLip":
+                case "AngledUpperArmorLip":
+                    SetMeshPBR(r.gameObject, "Mat_WallTrim",       new Vector2(1.8f, 0.1f));  break;
+            }
+        }
+    }
+
+    static void ApplyToChild(string parentName, string childName, string matName, Vector2 tiling)
+    {
+        var parent = GameObject.Find(parentName);
+        if (parent == null) return;
+        var child = parent.transform.Find(childName);
+        if (child != null) SetMeshPBR(child.gameObject, matName, tiling);
+    }
+
+    // ── Dramatic lighting pass ────────────────────────────────────────────────
+
+    static void AddDramaticLighting()
+    {
+        // Floor wash — raised to Y=0.45 so falloff is gradual across the floor, not a hotspot
+        AddSoftLight("FloorWash_Port",      new Vector3(-1.8f, 0.45f, -0.6f),  new Color(0.0f, 0.28f, 0.48f), 0.55f, 6.0f);
+        AddSoftLight("FloorWash_Starboard", new Vector3( 1.8f, 0.45f, -0.6f),  new Color(0.0f, 0.28f, 0.48f), 0.55f, 6.0f);
+        AddSoftLight("FloorWash_Center",    new Vector3(0f,    0.45f,  0.3f),   new Color(0.0f, 0.22f, 0.36f), 0.40f, 5.5f);
+
+        // Warm amber emergency accents — reduced intensity, wider range for even spread
+        AddSoftLight("EmergencyAmber_Port",      new Vector3(-2.2f, 1.0f, 0.68f), new Color(0.78f, 0.32f, 0.02f), 0.40f, 5.0f);
+        AddSoftLight("EmergencyAmber_Starboard", new Vector3( 2.2f, 1.0f, 0.68f), new Color(0.78f, 0.32f, 0.02f), 0.40f, 5.0f);
+
+        // Neon wall accents — pulled 0.55m away from surfaces so falloff hits evenly
+        AddSoftLight("WallGreen_Forward", new Vector3(0f,    1.25f,  2.05f), new Color(0f, 0.85f, 0.45f), 0.28f, 4.5f);
+        AddSoftLight("WallGreen_Aft",     new Vector3(0f,    1.25f, -2.05f), new Color(0f, 0.85f, 0.45f), 0.22f, 4.5f);
+        AddSoftLight("WallGreen_Port",    new Vector3(-2.05f, 1.25f, 0f),   new Color(0f, 0.70f, 0.90f), 0.25f, 4.5f);
+        AddSoftLight("WallGreen_Star",    new Vector3( 2.05f, 1.25f, 0f),   new Color(0f, 0.70f, 0.90f), 0.25f, 4.5f);
+
+        // Dark ambient fills — four mid-space points kill pitch-black zones between emissive strips
+        AddSoftLight("MidFill_PortFwd",  new Vector3(-1.2f, 1.05f,  0.6f), new Color(0.06f, 0.11f, 0.16f), 0.38f, 5.0f);
+        AddSoftLight("MidFill_StarFwd",  new Vector3( 1.2f, 1.05f,  0.6f), new Color(0.06f, 0.11f, 0.16f), 0.38f, 5.0f);
+        AddSoftLight("MidFill_PortAft",  new Vector3(-1.2f, 1.05f, -0.8f), new Color(0.05f, 0.09f, 0.14f), 0.35f, 5.0f);
+        AddSoftLight("MidFill_StarAft",  new Vector3( 1.2f, 1.05f, -0.8f), new Color(0.05f, 0.09f, 0.14f), 0.35f, 5.0f);
+
+        // Chair rim — subtle backlit glow, barely perceptible, keeps back of chair readable
+        AddSoftLight("ChairRimGlow",    new Vector3(0f, 1.1f, -0.55f), new Color(0f, 0.85f, 0.45f), 0.22f, 2.5f);
+
+        // Overhead cold blue fill — large range so it covers the whole overhead panel evenly
+        AddSoftLight("OverheadBlueFill", new Vector3(0f, 2.35f, 0.20f), new Color(0.12f, 0.20f, 0.55f), 0.50f, 5.5f);
+
+        // Console glows — moved up to 0.7m, smaller range, won't blow out the console surface
+        AddSoftLight("ConsoleGlow_Port",      new Vector3(-1.12f, 0.70f, 0.12f), new Color(0.80f, 0.38f, 0.02f), 0.28f, 2.2f);
+        AddSoftLight("ConsoleGlow_Starboard", new Vector3( 1.12f, 0.70f, 0.12f), new Color(0f,   0.85f, 0.45f), 0.28f, 2.2f);
+
+        // Monitor fill — wide range, lower intensity; bloom handles perceived brightness
+        AddSoftLight("MonitorFill", new Vector3(0f, 1.10f, 0.80f), new Color(0f, 0.85f, 0.45f), 0.50f, 2.8f);
+    }
+
     static void AddPointLight(string name, Vector3 pos, Color color, float intensity, float range)
     {
         var go    = new GameObject(name);
@@ -120,6 +252,18 @@ public static class MenuSceneBuilder
         light.color     = color;
         light.intensity = intensity;
         light.range     = range;
+        go.transform.position = pos;
+    }
+
+    static void AddSoftLight(string name, Vector3 pos, Color color, float intensity, float range)
+    {
+        var go    = new GameObject(name);
+        var light = go.AddComponent<Light>();
+        light.type      = LightType.Point;
+        light.color     = color;
+        light.intensity = intensity;
+        light.range     = range;
+        light.shadows   = LightShadows.None;
         go.transform.position = pos;
     }
 
@@ -763,8 +907,6 @@ public static class MenuSceneBuilder
             new Color(0.00f, 0.08f, 0.12f));
         scrR.transform.localRotation = Quaternion.identity;
 
-        var font = GetOrCreateOrbitronFont();
-
         // ── Left Side Canvas: Crew Radar ──────────────────────────────────────
         // Width: 0.46 -> 460px, Height: 0.32 -> 320px
         var canvasLGO = new GameObject("CrewRadarCanvas", typeof(RectTransform));
@@ -780,57 +922,15 @@ public static class MenuSceneBuilder
         var rtL = canvasLGO.GetComponent<RectTransform>();
         rtL.sizeDelta = new Vector2(460f, 320f);
 
-        // Screen Background
-        var bgL = MakeImage("ScreenBgL", rtL, new Color(0.01f, 0.02f, 0.015f, 1f));
-        FillParent(bgL.rectTransform);
+        // Airlock status display — fills the entire left monitor canvas
+        var airlockGO = new GameObject("AirlockStatus", typeof(RectTransform));
+        airlockGO.transform.SetParent(rtL, false);
+        FillParent(airlockGO.GetComponent<RectTransform>());
+        var airlockImg = airlockGO.AddComponent<RawImage>();
+        airlockImg.texture = GetOrConfigureRawTexture(AirlockTexPath);
+        airlockImg.color = Color.white;
 
-        // Character Portrait
-        var portraitL = MakeImage("ScoutPortrait", rtL, Color.white);
-        portraitL.rectTransform.anchorMin = new Vector2(0.05f, 0.18f);
-        portraitL.rectTransform.anchorMax = new Vector2(0.45f, 0.88f);
-        portraitL.rectTransform.offsetMin = Vector2.zero;
-        portraitL.rectTransform.offsetMax = Vector2.zero;
-        var scoutSprite = GetOrConfigureSprite("Assets/Art/UI/Characters/Scout.full.jpeg");
-        if (scoutSprite != null) portraitL.sprite = scoutSprite;
-
-        // Header Text
-        var headerLGO = new GameObject("HeaderL", typeof(RectTransform));
-        headerLGO.transform.SetParent(rtL, false);
-        var headLText = headerLGO.AddComponent<TextMeshProUGUI>();
-        headLText.text = "// OPERATIVE MONITOR";
-        headLText.font = font;
-        headLText.fontSize = 20;
-        headLText.color = NeonGreen;
-        var headLRT = headLText.rectTransform;
-        headLRT.anchorMin = new Vector2(0.50f, 0.72f);
-        headLRT.anchorMax = new Vector2(0.95f, 0.90f);
-        headLRT.offsetMin = Vector2.zero;
-        headLRT.offsetMax = Vector2.zero;
-
-        // Details Text
-        var descLGO = new GameObject("DetailsL", typeof(RectTransform));
-        descLGO.transform.SetParent(rtL, false);
-        var descLText = descLGO.AddComponent<TextMeshProUGUI>();
-        descLText.text = "NAME: S. RECON\nCLASS: Scout\nHP: 100% | ENG: OK\nSECTOR: ICECAVE-A\nSTALKPIT UNIT: 04";
-        descLText.font = font;
-        descLText.fontSize = 14;
-        descLText.color = new Color(0.6f, 0.95f, 0.7f);
-        var descLRT = descLText.rectTransform;
-        descLRT.anchorMin = new Vector2(0.50f, 0.20f);
-        descLRT.anchorMax = new Vector2(0.95f, 0.68f);
-        descLRT.offsetMin = Vector2.zero;
-        descLRT.offsetMax = Vector2.zero;
-
-        // Decorative ship overlay
-        var shipL = MakeImage("ShipIconL", rtL, new Color(0f, 1f, 0.5f, 0.3f));
-        shipL.rectTransform.anchorMin = new Vector2(0.80f, 0.05f);
-        shipL.rectTransform.anchorMax = new Vector2(0.98f, 0.25f);
-        shipL.rectTransform.offsetMin = Vector2.zero;
-        shipL.rectTransform.offsetMax = Vector2.zero;
-        var shipSprite = GetOrConfigureSprite("Assets/Art/UI/Ships/scout_ship.png");
-        if (shipSprite != null) shipL.sprite = shipSprite;
-
-        // ── Right Side Canvas: Cargo Manifest ─────────────────────────────────
+        // ── Right Side Canvas: Cargo Manifest / Store Terminal ─────────────────
         var canvasRGO = new GameObject("CargoCanvas", typeof(RectTransform));
         canvasRGO.transform.SetParent(screens.transform, false);
         canvasRGO.transform.position = new Vector3(2.465f, 1.32f, 0.62f);
@@ -844,61 +944,148 @@ public static class MenuSceneBuilder
         var rtR = canvasRGO.GetComponent<RectTransform>();
         rtR.sizeDelta = new Vector2(460f, 320f);
 
-        // Screen Background
-        var bgR = MakeImage("ScreenBgR", rtR, new Color(0.01f, 0.015f, 0.025f, 1f));
-        FillParent(bgR.rectTransform);
+        // Add a BoxCollider so VR ray pointers can detect it
+        var boxCol = canvasRGO.AddComponent<BoxCollider>();
+        boxCol.size = new Vector3(460f, 320f, 0.01f);
+        boxCol.center = Vector3.zero;
 
-        // Header Text
-        var headerRGO = new GameObject("HeaderR", typeof(RectTransform));
-        headerRGO.transform.SetParent(rtR, false);
-        var headRText = headerRGO.AddComponent<TextMeshProUGUI>();
-        headRText.text = "// CARGO & ITEMS";
-        headRText.font = font;
-        headRText.fontSize = 20;
-        headRText.color = new Color(0f, 0.6f, 1f);
-        var headRRT = headRText.rectTransform;
-        headRRT.anchorMin = new Vector2(0.05f, 0.80f);
-        headRRT.anchorMax = new Vector2(0.95f, 0.95f);
-        headRRT.offsetMin = Vector2.zero;
-        headRRT.offsetMax = Vector2.zero;
+        // Scrap collector display — backdrop behind the active UI
+        var scrapGO = new GameObject("ScrapCollector", typeof(RectTransform));
+        scrapGO.transform.SetParent(rtR, false);
+        FillParent(scrapGO.GetComponent<RectTransform>());
+        var scrapImg = scrapGO.AddComponent<RawImage>();
+        scrapImg.texture = GetOrConfigureRawTexture(ScrapTexPath);
+        scrapImg.color = new Color(0.35f, 0.35f, 0.35f, 1f); // Dimmed slightly for readability
 
-        // Grid of copied Mothership item icons
-        string[] itemPaths = {
-            "Assets/Art/UI/Items/item_01.png",
-            "Assets/Art/UI/Items/item_02.png",
-            "Assets/Art/UI/Items/item_03.png",
-            "Assets/Art/UI/Items/item_04.png",
-            "Assets/Art/UI/Items/item_05.png"
-        };
-        for (int i = 0; i < 5; i++)
+        // Overlay to darken the background further
+        var overlayDark = new GameObject("DarkOverlay", typeof(RectTransform));
+        overlayDark.transform.SetParent(rtR, false);
+        FillParent(overlayDark.GetComponent<RectTransform>());
+        var overlayDarkImg = overlayDark.AddComponent<Image>();
+        overlayDarkImg.color = new Color(0f, 0f, 0f, 0.45f);
+
+        // Load font
+        var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath);
+
+        // Header Title Text
+        var titleGO = new GameObject("TitleText", typeof(RectTransform));
+        titleGO.transform.SetParent(rtR, false);
+        var titleTxt = titleGO.AddComponent<TextMeshProUGUI>();
+        titleTxt.text = "MOTHERSHIP ACQUISITIONS";
+        titleTxt.font = font;
+        titleTxt.fontSize = 18;
+        titleTxt.color = new Color(0f, 1.0f, 0.53f, 1f); // Neon Green
+        titleTxt.alignment = TextAlignmentOptions.Left;
+        var titleRT = titleTxt.rectTransform;
+        titleRT.anchorMin = new Vector2(0f, 1f);
+        titleRT.anchorMax = new Vector2(0.6f, 1f);
+        titleRT.pivot = new Vector2(0f, 1f);
+        titleRT.anchoredPosition = new Vector2(20f, -15f);
+        titleRT.sizeDelta = new Vector2(250f, 30f);
+
+        // Scrap Balance Text
+        var balanceGO = new GameObject("BalanceText", typeof(RectTransform));
+        balanceGO.transform.SetParent(rtR, false);
+        var balanceTxt = balanceGO.AddComponent<TextMeshProUGUI>();
+        balanceTxt.text = "SCRAP BALANCE: ---";
+        balanceTxt.font = font;
+        balanceTxt.fontSize = 15;
+        balanceTxt.color = new Color(1f, 0.85f, 0f, 1f); // Neon Yellow
+        balanceTxt.alignment = TextAlignmentOptions.Right;
+        var balanceRT = balanceTxt.rectTransform;
+        balanceRT.anchorMin = new Vector2(0.6f, 1f);
+        balanceRT.anchorMax = new Vector2(1f, 1f);
+        balanceRT.pivot = new Vector2(1f, 1f);
+        balanceRT.anchoredPosition = new Vector2(-20f, -15f);
+        balanceRT.sizeDelta = new Vector2(180f, 30f);
+
+        // Catalog Buttons Container
+        var buttonsRoot = new GameObject("CatalogContainer", typeof(RectTransform));
+        buttonsRoot.transform.SetParent(rtR, false);
+        var buttonsRT = buttonsRoot.GetComponent<RectTransform>();
+        buttonsRT.anchorMin = new Vector2(0f, 0.3f);
+        buttonsRT.anchorMax = new Vector2(1f, 0.8f);
+        buttonsRT.offsetMin = Vector2.zero;
+        buttonsRT.offsetMax = Vector2.zero;
+
+        // Build 3 purchase buttons
+        var pack1RT = BuildButton(buttonsRT, "500 SCRAP\n$4.99", font);
+        pack1RT.sizeDelta = new Vector2(125f, 100f);
+        pack1RT.anchoredPosition = new Vector2(-140f, 0f);
+        pack1RT.GetComponentInChildren<TextMeshProUGUI>().fontSize = 14;
+
+        var pack2RT = BuildButton(buttonsRT, "1200 SCRAP\n$9.99", font);
+        pack2RT.sizeDelta = new Vector2(125f, 100f);
+        pack2RT.anchoredPosition = new Vector2(0f, 0f);
+        pack2RT.GetComponentInChildren<TextMeshProUGUI>().fontSize = 14;
+
+        var pack3RT = BuildButton(buttonsRT, "3000 SCRAP\n$19.99", font);
+        pack3RT.sizeDelta = new Vector2(125f, 100f);
+        pack3RT.anchoredPosition = new Vector2(140f, 0f);
+        pack3RT.GetComponentInChildren<TextMeshProUGUI>().fontSize = 14;
+
+        // Status Text at the bottom
+        var statusGO = new GameObject("StatusText", typeof(RectTransform));
+        statusGO.transform.SetParent(rtR, false);
+        var statusTxt = statusGO.AddComponent<TextMeshProUGUI>();
+        statusTxt.text = "SELECT TRANSACTION TO INITIATE";
+        statusTxt.font = font;
+        statusTxt.fontSize = 14;
+        statusTxt.color = new Color(0.35f, 0.78f, 1f, 1f); // Light Cyan
+        statusTxt.alignment = TextAlignmentOptions.Center;
+        var statusRT = statusTxt.rectTransform;
+        statusRT.anchorMin = new Vector2(0f, 0.05f);
+        statusRT.anchorMax = new Vector2(1f, 0.25f);
+        statusRT.offsetMin = Vector2.zero;
+        statusRT.offsetMax = Vector2.zero;
+
+        // Processing Overlay Panel
+        var procOverlayGO = new GameObject("ProcessingOverlay", typeof(RectTransform));
+        procOverlayGO.transform.SetParent(rtR, false);
+        FillParent(procOverlayGO.GetComponent<RectTransform>());
+        var procOverlayImg = procOverlayGO.AddComponent<Image>();
+        procOverlayImg.color = new Color(0f, 0f, 0f, 0.9f);
+
+        var procStatusGO = new GameObject("OverlayStatusText", typeof(RectTransform));
+        procStatusGO.transform.SetParent(procOverlayGO.transform, false);
+        var procStatusTxt = procStatusGO.AddComponent<TextMeshProUGUI>();
+        procStatusTxt.text = "PROCESSING...";
+        procStatusTxt.font = font;
+        procStatusTxt.fontSize = 14;
+        procStatusTxt.color = new Color(0f, 1.0f, 0.53f, 1f); // Neon Green
+        procStatusTxt.alignment = TextAlignmentOptions.Center;
+        FillParent(procStatusTxt.rectTransform);
+
+        // Add StoreTerminal component to CargoCanvas
+        var storeTerm = canvasRGO.AddComponent<StoreTerminal>();
+        var storeSO = new SerializedObject(storeTerm);
+        storeSO.FindProperty("scrapBalanceText").objectReferenceValue = balanceTxt;
+        storeSO.FindProperty("statusText").objectReferenceValue = statusTxt;
+        storeSO.FindProperty("processingOverlay").objectReferenceValue = procOverlayGO;
+        storeSO.FindProperty("overlayStatusText").objectReferenceValue = procStatusTxt;
+        storeSO.FindProperty("pack1Button").objectReferenceValue = pack1RT.GetComponent<Button>();
+        storeSO.FindProperty("pack2Button").objectReferenceValue = pack2RT.GetComponent<Button>();
+        storeSO.FindProperty("pack3Button").objectReferenceValue = pack3RT.GetComponent<Button>();
+        storeSO.ApplyModifiedPropertiesWithoutUndo();
+
+        // Oxygen refill decal — world-space quad on the left cockpit wall
+        var oxyDecalTex = GetOrConfigureRawTexture(OxygenDecalTexPath);
+        if (oxyDecalTex != null)
         {
-            var itemGO = MakeImage($"Item_{i}", rtR, Color.white);
-            float xOffset = 0.05f + i * 0.18f;
-            itemGO.rectTransform.anchorMin = new Vector2(xOffset, 0.40f);
-            itemGO.rectTransform.anchorMax = new Vector2(xOffset + 0.14f, 0.70f);
-            itemGO.rectTransform.offsetMin = Vector2.zero;
-            itemGO.rectTransform.offsetMax = Vector2.zero;
+            var decalMat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            decalMat.mainTexture = oxyDecalTex;
+            decalMat.SetFloat("_Surface", 1f); // transparent
+            decalMat.SetOverrideTag("RenderType", "Transparent");
 
-            var itemSprite = GetOrConfigureSprite(itemPaths[i]);
-            if (itemSprite != null) itemGO.sprite = itemSprite;
-
-            // Border box for item
-            AddEdge($"ItemBorder_{i}", rtR, new Color(0f, 0.6f, 1f, 0.5f), xOffset, 0.40f, xOffset + 0.14f, 0.70f);
+            var decal = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            decal.name = "OxygenDecal";
+            decal.transform.SetParent(screens.transform, false);
+            decal.transform.position = new Vector3(-2.10f, 1.05f, -0.65f);
+            decal.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            decal.transform.localScale = new Vector3(0.28f, 0.18f, 1f);
+            decal.GetComponent<MeshRenderer>().sharedMaterial = decalMat;
+            Object.DestroyImmediate(decal.GetComponent<Collider>());
         }
-
-        // Diagnostic footer message
-        var diagRGO = new GameObject("DiagnosticsR", typeof(RectTransform));
-        diagRGO.transform.SetParent(rtR, false);
-        var diagRText = diagRGO.AddComponent<TextMeshProUGUI>();
-        diagRText.text = "BIOMETRIC SYNC: ACTIVE | DECRYPTING MOTHERSHIP TRANSLINK...";
-        diagRText.font = font;
-        diagRText.fontSize = 11;
-        diagRText.color = new Color(0.4f, 0.7f, 1.0f, 0.7f);
-        var diagRRT = diagRText.rectTransform;
-        diagRRT.anchorMin = new Vector2(0.05f, 0.10f);
-        diagRRT.anchorMax = new Vector2(0.95f, 0.28f);
-        diagRRT.offsetMin = Vector2.zero;
-        diagRRT.offsetMax = Vector2.zero;
     }
 
     static Sprite GetOrConfigureSprite(string path)
@@ -910,6 +1097,19 @@ public static class MenuSceneBuilder
             importer.SaveAndReimport();
         }
         return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    // Ensures a texture is imported as Default (not Sprite) so RawImage.texture can use it.
+    static Texture2D GetOrConfigureRawTexture(string path)
+    {
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer != null && importer.textureType != TextureImporterType.Default)
+        {
+            importer.textureType   = TextureImporterType.Default;
+            importer.mipmapEnabled = false;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
     static GameObject MakeSpriteBillboard(string name, Transform parent, Vector3 pos, Vector3 scale, string spritePath)
@@ -936,6 +1136,141 @@ public static class MenuSceneBuilder
         return go;
     }
 
+    static Texture2D GetOrConfigureSpaceTexture(string path, TextureWrapMode wrapMode)
+    {
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer != null)
+        {
+            bool changed = false;
+            if (importer.textureType != TextureImporterType.Default)
+            {
+                importer.textureType = TextureImporterType.Default;
+                changed = true;
+            }
+            if (!importer.mipmapEnabled)
+            {
+                importer.mipmapEnabled = true;
+                changed = true;
+            }
+            if (importer.wrapMode != wrapMode)
+            {
+                importer.wrapMode = wrapMode;
+                changed = true;
+            }
+            if (changed)
+                importer.SaveAndReimport();
+        }
+
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    static Material CreateTexturedLitMaterial(Texture2D texture, Color tint, Color emission, float smoothness)
+    {
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        mat.name = texture != null ? texture.name + "_VistaLit" : "VistaLit";
+        mat.color = tint;
+        mat.mainTexture = texture;
+        mat.SetColor("_BaseColor", tint);
+        mat.SetTexture("_BaseMap", texture);
+        mat.SetFloat("_Smoothness", smoothness);
+        mat.SetColor("_EmissionColor", emission);
+        mat.EnableKeyword("_EMISSION");
+        return mat;
+    }
+
+    static Material CreateTexturedUnlitMaterial(Texture2D texture, Color tint, bool transparent)
+    {
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+        mat.name = texture != null ? texture.name + "_VistaUnlit" : "VistaUnlit";
+        mat.color = tint;
+        mat.mainTexture = texture;
+        mat.SetColor("_BaseColor", tint);
+        mat.SetTexture("_BaseMap", texture);
+        mat.SetFloat("_Cull", (float)CullMode.Off);
+
+        if (transparent)
+        {
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+        }
+
+        return mat;
+    }
+
+    static GameObject MakeTexturedPlanetSphere(string name, Transform parent, Vector3 pos, float diameter, string texturePath)
+    {
+        var texture = GetOrConfigureSpaceTexture(texturePath, TextureWrapMode.Repeat);
+        if (texture == null)
+        {
+            Debug.LogWarning("[MenuSceneBuilder] Planet texture not found: " + texturePath);
+            return null;
+        }
+
+        var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = pos;
+        go.transform.localScale = Vector3.one * diameter;
+        go.transform.localRotation = Quaternion.Euler(-12f, 28f, 0f);
+        RemoveCollider(go);
+
+        var renderer = go.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = CreateTexturedLitMaterial(
+            texture,
+            new Color(0.72f, 0.98f, 0.70f, 1f),
+            new Color(0.00f, 0.18f, 0.08f, 1f),
+            0.48f);
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+
+        var atmosphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        atmosphere.name = name + "_Atmosphere";
+        atmosphere.transform.SetParent(go.transform, false);
+        atmosphere.transform.localPosition = Vector3.zero;
+        atmosphere.transform.localScale = Vector3.one * 1.045f;
+        RemoveCollider(atmosphere);
+
+        var atmosphereRenderer = atmosphere.GetComponent<MeshRenderer>();
+        atmosphereRenderer.sharedMaterial = CreateGlassMaterial(
+            new Color(0.08f, 0.85f, 0.34f, 0.055f),
+            new Color(0.00f, 0.36f, 0.14f, 1f));
+        atmosphereRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        atmosphereRenderer.receiveShadows = false;
+
+        return go;
+    }
+
+    static GameObject MakeTexturedBillboard(string name, Transform parent, Vector3 pos, Vector2 size, string texturePath, Color tint)
+    {
+        var texture = GetOrConfigureSpaceTexture(texturePath, TextureWrapMode.Clamp);
+        if (texture == null)
+        {
+            Debug.LogWarning("[MenuSceneBuilder] Billboard texture not found: " + texturePath);
+            return null;
+        }
+
+        var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = pos;
+        go.transform.localScale = new Vector3(size.x, size.y, 1f);
+        go.transform.LookAt(Vector3.zero);
+        go.transform.Rotate(0f, 180f, 0f);
+        RemoveCollider(go);
+
+        var renderer = go.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = CreateTexturedUnlitMaterial(texture, tint, tint.a < 0.999f);
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+
+        return go;
+    }
+
     static void CreateSpaceVista()
     {
         var root = new GameObject("SpaceVista");
@@ -954,8 +1289,19 @@ public static class MenuSceneBuilder
         var galaxyLayer = new GameObject("GalaxyLayer").transform;
         galaxyLayer.SetParent(root.transform, false);
 
-        MakeSpriteBillboard("BiopunkPlanet", planetLayer, new Vector3(-12f, 4f, 16f), new Vector3(14f, 14f, 14f), "Assets/Art/Background/biopunk_toxic_planet.png");
-        MakeSpriteBillboard("NeonGalaxy", galaxyLayer, new Vector3(18f, -4f, -15f), new Vector3(28f, 28f, 28f), "Assets/Art/Background/neon_spiral_galaxy.png");
+        var planet = MakeTexturedPlanetSphere(
+            "BiopunkToxicPlanet",
+            planetLayer,
+            new Vector3(-24f, 7.5f, 32f),
+            10.5f,
+            "Assets/Art/Background/biopunk_toxic_planet.png");
+        MakeTexturedBillboard(
+            "NeonSpiralGalaxyBackdrop",
+            galaxyLayer,
+            new Vector3(8f, 5.5f, 54f),
+            new Vector2(48f, 28f),
+            "Assets/Art/Background/neon_spiral_galaxy.png",
+            new Color(0.72f, 0.92f, 1.0f, 0.88f));
 
         var starMats = new[]
         {
@@ -974,7 +1320,7 @@ public static class MenuSceneBuilder
         for (int i = 0; i < 360; i++)
         {
             var dir = Random.onUnitSphere;
-            float radius = Random.Range(7.0f, 13.5f);
+            float radius = Random.Range(10.0f, 21.5f);
             float scale = Random.Range(0.014f, 0.038f);
             var material = Random.value < 0.72f ? dimStarMat : starMats[Random.Range(0, starMats.Length)];
             MakeSphereEmissive("FarStar_" + i.ToString("000"), farLayer,
@@ -990,11 +1336,11 @@ public static class MenuSceneBuilder
                 dir * radius, Vector3.one * scale, starMats[Random.Range(0, starMats.Length)]);
         }
 
-        AddDirectionalStarCluster(farLayer, "ForwardWindowStar", Vector3.forward, 80, 6.2f, 11.5f, 0.55f, starMats);
-        AddDirectionalStarCluster(farLayer, "PortWindowStar", Vector3.left, 75, 5.8f, 10.0f, 0.58f, starMats);
-        AddDirectionalStarCluster(farLayer, "StarboardWindowStar", Vector3.right, 75, 5.8f, 10.0f, 0.58f, starMats);
-        AddDirectionalStarCluster(farLayer, "AftWindowStar", Vector3.back, 70, 5.8f, 10.5f, 0.62f, starMats);
-        AddDirectionalStarCluster(farLayer, "OverheadWindowStar", Vector3.up, 70, 5.2f, 9.0f, 0.65f, starMats);
+        AddDirectionalStarCluster(farLayer, "ForwardWindowStar", Vector3.forward, 80, 8.5f, 18.0f, 0.55f, starMats);
+        AddDirectionalStarCluster(farLayer, "PortWindowStar", Vector3.left, 75, 7.5f, 15.0f, 0.58f, starMats);
+        AddDirectionalStarCluster(farLayer, "StarboardWindowStar", Vector3.right, 75, 7.5f, 15.0f, 0.58f, starMats);
+        AddDirectionalStarCluster(farLayer, "AftWindowStar", Vector3.back, 70, 8.0f, 16.5f, 0.62f, starMats);
+        AddDirectionalStarCluster(farLayer, "OverheadWindowStar", Vector3.up, 70, 7.0f, 14.0f, 0.65f, starMats);
 
         for (int i = 0; i < 60; i++)
         {
@@ -1016,6 +1362,7 @@ public static class MenuSceneBuilder
             new Vector2(5.0f, 2.8f), new Color(0.03f, 0.60f, 0.72f, 0.020f), new Color(0.02f, 0.20f, 0.24f));
         MakeNebulaPane("Nebula_AftAmber", nebulaLayer, new Vector3(-1.0f, 1.6f, -6.2f),
             new Vector2(3.8f, 2.1f), new Color(0.65f, 0.28f, 0.06f, 0.018f), new Color(0.24f, 0.08f, 0.02f));
+        CreateNebulaParticles(nebulaLayer);
 
         Random.state = previousState;
 
@@ -1026,6 +1373,7 @@ public static class MenuSceneBuilder
         so.FindProperty("streakLayer").objectReferenceValue = streakLayer;
         so.FindProperty("nebulaLayer").objectReferenceValue = nebulaLayer;
         so.FindProperty("planetLayer").objectReferenceValue = planetLayer;
+        so.FindProperty("planetBody").objectReferenceValue = planet != null ? planet.transform : null;
         so.FindProperty("galaxyLayer").objectReferenceValue = galaxyLayer;
         so.ApplyModifiedPropertiesWithoutUndo();
 
@@ -1046,6 +1394,88 @@ public static class MenuSceneBuilder
         renderer.sharedMaterial = CreateGlassMaterial(tint, emission);
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
+    }
+
+    static void CreateNebulaParticles(Transform parent)
+    {
+        var go = new GameObject("NebulaParticleCloud");
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = new Vector3(0f, 2.6f, 11.5f);
+
+        var ps = go.AddComponent<ParticleSystem>();
+        var main = ps.main;
+        main.loop = true;
+        main.duration = 26f;
+        main.playOnAwake = true;
+        main.maxParticles = 120;
+        main.simulationSpace = ParticleSystemSimulationSpace.Local;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(18f, 34f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(0.0f, 0.035f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.75f, 3.4f);
+        main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        main.startColor = new ParticleSystem.MinMaxGradient(
+            new Color(0.02f, 0.85f, 0.46f, 0.14f),
+            new Color(0.48f, 0.18f, 0.86f, 0.12f));
+
+        var emission = ps.emission;
+        emission.rateOverTime = 4.5f;
+
+        var shape = ps.shape;
+        shape.enabled = true;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 10.5f;
+
+        var colorOverLifetime = ps.colorOverLifetime;
+        colorOverLifetime.enabled = true;
+        var gradient = new Gradient();
+        gradient.SetKeys(
+            new[]
+            {
+                new GradientColorKey(new Color(0.05f, 1.00f, 0.56f), 0.00f),
+                new GradientColorKey(new Color(0.25f, 0.75f, 1.00f), 0.48f),
+                new GradientColorKey(new Color(0.72f, 0.18f, 1.00f), 1.00f)
+            },
+            new[]
+            {
+                new GradientAlphaKey(0.00f, 0.00f),
+                new GradientAlphaKey(0.11f, 0.24f),
+                new GradientAlphaKey(0.08f, 0.72f),
+                new GradientAlphaKey(0.00f, 1.00f)
+            });
+        colorOverLifetime.color = new ParticleSystem.MinMaxGradient(gradient);
+
+        var noise = ps.noise;
+        noise.enabled = true;
+        noise.strength = 0.28f;
+        noise.frequency = 0.085f;
+
+        var renderer = ps.GetComponent<ParticleSystemRenderer>();
+        renderer.renderMode = ParticleSystemRenderMode.Billboard;
+        renderer.material = CreateNebulaParticleMaterial();
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+
+        ps.Play();
+    }
+
+    static Material CreateNebulaParticleMaterial()
+    {
+        Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
+        if (shader == null) shader = Shader.Find("Sprites/Default");
+
+        var mat = new Material(shader);
+        mat.name = "NebulaParticles_Runtime";
+        mat.color = Color.white;
+        mat.SetColor("_BaseColor", Color.white);
+        mat.SetFloat("_Surface", 1f);
+        mat.SetFloat("_Blend", 0f);
+        mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        mat.SetFloat("_ZWrite", 0f);
+        mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        mat.renderQueue = (int)RenderQueue.Transparent;
+        return mat;
     }
 
     static void AddDirectionalStarCluster(
@@ -1269,7 +1699,7 @@ public static class MenuSceneBuilder
         camGO.AddComponent<AudioListener>();
         camGO.AddComponent<MenuCameraFloat>();
         var urpCamData = camGO.AddComponent<UniversalAdditionalCameraData>();
-        urpCamData.renderPostProcessing = false;
+        urpCamData.renderPostProcessing = true;
 
         var desktopMove = desktopRoot.AddComponent<CockpitDesktopMove>();
         var desktopMoveSO = new SerializedObject(desktopMove);
@@ -1372,6 +1802,11 @@ public static class MenuSceneBuilder
         canvasGO.AddComponent<GraphicRaycaster>();
         canvasGO.AddComponent<TrackedDeviceGraphicRaycaster>();
 
+        // BoxCollider lets VRRayPointer.Physics.Raycast() detect the canvas as a solid surface
+        var col = canvasGO.AddComponent<BoxCollider>();
+        col.size   = new Vector3(rt.sizeDelta.x, rt.sizeDelta.y, 0.01f);
+        col.center = Vector3.zero;
+
         return canvas;
     }
 
@@ -1387,6 +1822,18 @@ public static class MenuSceneBuilder
         // in this project's linear color space. The neon green elements provide all green accent.
         var screenBg = MakeImage("ScreenBg", root, new Color(0f, 0f, 0f, 1f));
         FillParent(screenBg.rectTransform);
+
+        // Translink decryption backdrop — subtle ambient "live data" texture behind all UI
+        var translinkTex = GetOrConfigureRawTexture(TranslinkTexPath);
+        if (translinkTex != null)
+        {
+            var backdropGO  = new GameObject("TerminalBackdrop", typeof(RectTransform));
+            backdropGO.transform.SetParent(root, false);
+            FillParent(backdropGO.GetComponent<RectTransform>());
+            var backdropImg = backdropGO.AddComponent<RawImage>();
+            backdropImg.texture = translinkTex;
+            backdropImg.color   = new Color(1f, 1f, 1f, 0.10f);
+        }
 
         // Scanline overlay
         var scanlineGO = new GameObject("Scanlines", typeof(RectTransform));
@@ -1435,21 +1882,29 @@ public static class MenuSceneBuilder
         // Main panel
         var mainPanel = MakePanel("MainPanel", root);
         SetAnchors(mainPanel, new Vector2(0.15f, 0.10f), new Vector2(0.85f, 0.66f));
-        BuildMainPanel(mainPanel);
+        var (btnPlay, btnSettings, btnQuit) = BuildMainPanel(mainPanel);
 
         // Settings panel (starts hidden)
         var settingsPanel = MakePanel("SettingsPanel", root);
         SetAnchors(settingsPanel, new Vector2(0.10f, 0.08f), new Vector2(0.90f, 0.66f));
         settingsPanel.gameObject.SetActive(false);
-        BuildSettingsPanel(settingsPanel);
+        var settingsRefs = BuildSettingsPanel(settingsPanel);
+
+        // Briefing panel (starts hidden)
+        var briefingPanel = MakePanel("BriefingPanel", root);
+        SetAnchors(briefingPanel, new Vector2(0.10f, 0.08f), new Vector2(0.90f, 0.66f));
+        briefingPanel.gameObject.SetActive(false);
+        var (briefingUI, btnLaunch, btnAbort) = BuildBriefingPanel(briefingPanel);
 
         // Footer
         BuildFooter(root);
 
-        // EventSystem
-        var esGO = new GameObject("EventSystem");
+        // EventSystem — desktop InputSystem module + XR module (XR module starts disabled)
+        var esGO           = new GameObject("EventSystem");
         esGO.AddComponent<EventSystem>();
-        esGO.AddComponent<InputSystemUIInputModule>();
+        var desktopInputMod = esGO.AddComponent<InputSystemUIInputModule>();
+        var xrInputMod      = esGO.AddComponent<XRUIInputModule>();
+        xrInputMod.enabled  = false;
 
         // MenuManager
         var mgrGO = new GameObject("MenuManager");
@@ -1457,6 +1912,7 @@ public static class MenuSceneBuilder
         var ctrlSO = new SerializedObject(ctrl);
         ctrlSO.FindProperty("mainPanel").objectReferenceValue    = mainPanel.gameObject;
         ctrlSO.FindProperty("settingsPanel").objectReferenceValue = settingsPanel.gameObject;
+        ctrlSO.FindProperty("briefingPanel").objectReferenceValue = briefingPanel.gameObject;
 
         var vcamMainGO = GameObject.Find("Desktop Rig Root/Vcam_Main");
         var vcamLeftGO = GameObject.Find("Desktop Rig Root/Vcam_Left");
@@ -1466,6 +1922,37 @@ public static class MenuSceneBuilder
         if (vcamRightGO != null) ctrlSO.FindProperty("vcamRight").objectReferenceValue = vcamRightGO.GetComponent<CinemachineCamera>();
 
         ctrlSO.ApplyModifiedPropertiesWithoutUndo();
+
+        // Wire main panel button onClick → MainMenuController
+        if (btnPlay     != null) UnityEventTools.AddPersistentListener(btnPlay.onClick,     ctrl.OnPlay);
+        if (btnSettings != null) UnityEventTools.AddPersistentListener(btnSettings.onClick, ctrl.OnSettings);
+        if (btnQuit     != null) UnityEventTools.AddPersistentListener(btnQuit.onClick,     ctrl.OnQuit);
+
+        // Wire settings back button → MainMenuController.OnBack
+        if (settingsRefs.backButton != null)
+            UnityEventTools.AddPersistentListener(settingsRefs.backButton.onClick, ctrl.OnBack);
+
+        // Wire briefing buttons
+        if (btnLaunch != null) UnityEventTools.AddPersistentListener(btnLaunch.onClick, briefingUI.OnLaunch);
+        if (btnAbort  != null) UnityEventTools.AddPersistentListener(btnAbort.onClick,  briefingUI.OnBack);
+
+        // Add SettingsManager and wire text value labels
+        var settingsMgr   = mgrGO.AddComponent<SettingsManager>();
+        var settingsMgrSO = new SerializedObject(settingsMgr);
+        settingsMgrSO.FindProperty("qualityValueText").objectReferenceValue     = settingsRefs.qualityVal;
+        settingsMgrSO.FindProperty("musicVolumeValueText").objectReferenceValue = settingsRefs.musicVolumeVal;
+        settingsMgrSO.FindProperty("sfxVolumeValueText").objectReferenceValue   = settingsRefs.sfxVolumeVal;
+        settingsMgrSO.FindProperty("sensValueText").objectReferenceValue        = settingsRefs.sensVal;
+        settingsMgrSO.FindProperty("fullscreenValueText").objectReferenceValue  = settingsRefs.fullscreenVal;
+        settingsMgrSO.ApplyModifiedPropertiesWithoutUndo();
+
+        // Wire settings row cycling onClick → SettingsManager
+        if (settingsRefs.qualityRow     != null) UnityEventTools.AddPersistentListener(settingsRefs.qualityRow.onClick,     settingsMgr.CycleQualityUp);
+        if (settingsRefs.musicVolumeRow != null) UnityEventTools.AddPersistentListener(settingsRefs.musicVolumeRow.onClick, settingsMgr.CycleMusicVolumeUp);
+        if (settingsRefs.sfxVolumeRow   != null) UnityEventTools.AddPersistentListener(settingsRefs.sfxVolumeRow.onClick,   settingsMgr.CycleSFXVolumeUp);
+        if (settingsRefs.sensRow        != null) UnityEventTools.AddPersistentListener(settingsRefs.sensRow.onClick,        settingsMgr.CycleSensUp);
+        if (settingsRefs.fullscreenRow  != null) UnityEventTools.AddPersistentListener(settingsRefs.fullscreenRow.onClick,  settingsMgr.ToggleFullscreen);
+        if (settingsRefs.saveButton    != null) UnityEventTools.AddPersistentListener(settingsRefs.saveButton.onClick,    settingsMgr.SaveSettings);
     }
 
     // -------------------------------------------------------------------------
@@ -1482,7 +1969,7 @@ public static class MenuSceneBuilder
         var logo = logoGO.AddComponent<TextMeshProUGUI>();
         logo.text               = "STALKPIT";
         logo.font               = font;
-        logo.fontSize           = 100;
+        logo.fontSize           = 55;
         logo.fontStyle          = FontStyles.Bold;
         logo.color              = Color.white;
         logo.alignment          = TextAlignmentOptions.Center;
@@ -1514,64 +2001,121 @@ public static class MenuSceneBuilder
     //  Main panel buttons
     // -------------------------------------------------------------------------
 
-    static void BuildMainPanel(RectTransform parent)
+    static (Button play, Button settings, Button quit) BuildMainPanel(RectTransform parent)
     {
         var font    = GetOrCreateOrbitronFont();
         var labels  = new[] { "NEW  MISSION", "SETTINGS", "TERMINATE" };
         var tops    = new[] { 1.00f, 0.64f, 0.28f };
         var bottoms = new[] { 0.72f, 0.36f, 0.00f };
+        var btns    = new Button[3];
 
         for (int i = 0; i < 3; i++)
         {
             var btnRT = BuildButton(parent, labels[i], font);
             SetAnchors(btnRT, new Vector2(0.00f, bottoms[i] + 0.03f),
                                new Vector2(1.00f, tops[i]   - 0.03f));
+            btns[i] = btnRT.GetComponent<Button>();
         }
+        return (btns[0], btns[1], btns[2]);
     }
 
     // -------------------------------------------------------------------------
     //  Settings panel
     // -------------------------------------------------------------------------
 
-    static void BuildSettingsPanel(RectTransform parent)
+    static SettingsRefs BuildSettingsPanel(RectTransform parent)
     {
         var font = GetOrCreateOrbitronFont();
+        var refs = new SettingsRefs();
 
+        // Title
         var titleGO = new GameObject("SettingsTitle", typeof(RectTransform));
         titleGO.transform.SetParent(parent, false);
         var title = titleGO.AddComponent<TextMeshProUGUI>();
         title.text      = "//  SYSTEM  CONFIG";
         title.font      = font;
-        title.fontSize  = 38;
-        title.color     = new Color(0f, 1f, 0.53f, 1f);
+        title.fontSize  = 34;
+        title.color     = NeonGreen;
         title.alignment = TextAlignmentOptions.Center;
         var titleRT     = title.rectTransform;
-        titleRT.anchorMin = new Vector2(0f, 0.80f);
+        titleRT.anchorMin = new Vector2(0f, 0.87f);
         titleRT.anchorMax = new Vector2(1f, 1.00f);
         titleRT.offsetMin = Vector2.zero;
         titleRT.offsetMax = Vector2.zero;
 
-        var entries = new[] { "AUDIO  LEVEL", "LOOK  SENSITIVITY", "GRAPHICS  QUALITY" };
-        for (int i = 0; i < entries.Length; i++)
-        {
-            var eGO = new GameObject($"Setting_{i}", typeof(RectTransform));
-            eGO.transform.SetParent(parent, false);
-            var txt = eGO.AddComponent<TextMeshProUGUI>();
-            txt.text      = $"{entries[i]}   :   [ DEFAULT ]";
-            txt.font      = font;
-            txt.fontSize  = 24;
-            txt.color     = new Color(0.5f, 0.8f, 0.5f, 0.9f);
-            txt.alignment = TextAlignmentOptions.Center;
-            float yBot    = 0.55f - i * 0.18f;
-            var eRT       = txt.rectTransform;
-            eRT.anchorMin = new Vector2(0.05f, yBot);
-            eRT.anchorMax = new Vector2(0.95f, yBot + 0.14f);
-            eRT.offsetMin = Vector2.zero;
-            eRT.offsetMax = Vector2.zero;
-        }
+        // Each row: full-width button styled with label on left and live value on right.
+        // Clicking cycles to next value; SettingsManager.RefreshUI() updates the value text.
+        var (qualRow, qualVal) = BuildSettingsRow(parent, "GRAPHICS  QUALITY", font);
+        SetAnchors(qualRow, new Vector2(0.02f, 0.73f), new Vector2(0.98f, 0.86f));
+        refs.qualityRow = qualRow.GetComponent<Button>();
+        refs.qualityVal = qualVal;
+
+        var (musicRow, musicVal) = BuildSettingsRow(parent, "MUSIC  VOLUME", font);
+        SetAnchors(musicRow, new Vector2(0.02f, 0.58f), new Vector2(0.98f, 0.71f));
+        refs.musicVolumeRow = musicRow.GetComponent<Button>();
+        refs.musicVolumeVal = musicVal;
+
+        var (sfxRow, sfxVal) = BuildSettingsRow(parent, "SFX  VOLUME", font);
+        SetAnchors(sfxRow, new Vector2(0.02f, 0.43f), new Vector2(0.98f, 0.56f));
+        refs.sfxVolumeRow = sfxRow.GetComponent<Button>();
+        refs.sfxVolumeVal = sfxVal;
+
+        var (sensRow, sensVal) = BuildSettingsRow(parent, "LOOK  SENSITIVITY", font);
+        SetAnchors(sensRow, new Vector2(0.02f, 0.28f), new Vector2(0.98f, 0.41f));
+        refs.sensRow = sensRow.GetComponent<Button>();
+        refs.sensVal = sensVal;
+
+        var (fsRow, fsVal) = BuildSettingsRow(parent, "FULLSCREEN", font);
+        SetAnchors(fsRow, new Vector2(0.02f, 0.13f), new Vector2(0.98f, 0.26f));
+        refs.fullscreenRow = fsRow.GetComponent<Button>();
+        refs.fullscreenVal = fsVal;
+
+        // Bottom action buttons
+        var saveRT = BuildButton(parent, "SAVE  SETTINGS", font);
+        SetAnchors(saveRT, new Vector2(0.02f, 0.00f), new Vector2(0.46f, 0.11f));
+        refs.saveButton = saveRT.GetComponent<Button>();
 
         var backRT = BuildButton(parent, "<<  BACK", font);
-        SetAnchors(backRT, new Vector2(0.20f, 0.00f), new Vector2(0.80f, 0.15f));
+        SetAnchors(backRT, new Vector2(0.54f, 0.00f), new Vector2(0.98f, 0.11f));
+        refs.backButton = backRT.GetComponent<Button>();
+
+        return refs;
+    }
+
+    // Builds a full-width settings row button: label on left (55%), live value on right (40%).
+    static (RectTransform row, TextMeshProUGUI valLabel) BuildSettingsRow(
+        RectTransform parent, string labelText, TMP_FontAsset font)
+    {
+        // Re-use the button machinery for hover/click effects
+        var rt = BuildButton(parent, "", font);
+
+        // Override the built-in Label to left-aligned setting name
+        var lbl = rt.Find("Label").GetComponent<TextMeshProUGUI>();
+        lbl.text      = labelText;
+        lbl.alignment = TextAlignmentOptions.Left;
+        lbl.fontSize  = 22;
+        var lblRT = lbl.rectTransform;
+        lblRT.anchorMin = new Vector2(0.04f, 0f);
+        lblRT.anchorMax = new Vector2(0.58f, 1f);
+        lblRT.offsetMin = Vector2.zero;
+        lblRT.offsetMax = Vector2.zero;
+
+        // Right-side value display (updated at runtime by SettingsManager.RefreshUI)
+        var valGO  = new GameObject("ValueLabel", typeof(RectTransform));
+        valGO.transform.SetParent(rt, false);
+        var valTxt = valGO.AddComponent<TextMeshProUGUI>();
+        valTxt.text      = "...";
+        valTxt.font      = font;
+        valTxt.fontSize  = 22;
+        valTxt.color     = NeonGreen;
+        valTxt.alignment = TextAlignmentOptions.Right;
+        var valRT = valTxt.rectTransform;
+        valRT.anchorMin = new Vector2(0.60f, 0f);
+        valRT.anchorMax = new Vector2(0.96f, 1f);
+        valRT.offsetMin = Vector2.zero;
+        valRT.offsetMax = Vector2.zero;
+
+        return (rt, valTxt);
     }
 
     // -------------------------------------------------------------------------
@@ -1587,11 +2131,12 @@ public static class MenuSceneBuilder
         f.text    = "STALKPIT  //  BUILD 0001  //  EYES OPEN";
         f.font    = font;
         f.fontSize = 14;
-        f.color   = new Color(0.00f, 1.00f, 0.53f, 0.35f);
+        f.color   = new Color(0.00f, 1.00f, 0.53f, 0.38f);
         f.alignment = TextAlignmentOptions.Center;
+        f.enableWordWrapping = false;
         var fRT   = f.rectTransform;
         fRT.anchorMin = new Vector2(0.00f, 0.00f);
-        fRT.anchorMax = new Vector2(1.00f, 0.07f);
+        fRT.anchorMax = new Vector2(1.00f, 0.08f);
         fRT.offsetMin = Vector2.zero;
         fRT.offsetMax = Vector2.zero;
     }
@@ -1643,7 +2188,7 @@ public static class MenuSceneBuilder
         var lbl   = lblGO.AddComponent<TextMeshProUGUI>();
         lbl.text              = labelText;
         lbl.font              = font;
-        lbl.fontSize          = 32;
+        lbl.fontSize          = 26;
         lbl.color             = new Color(0.55f, 0.90f, 0.60f, 1f);
         lbl.alignment         = TextAlignmentOptions.Center;
         lbl.enableWordWrapping = false;
@@ -1661,6 +2206,102 @@ public static class MenuSceneBuilder
     }
 
     // -------------------------------------------------------------------------
+    //  Mission Briefing panel
+    // -------------------------------------------------------------------------
+
+    static (MissionBriefingUI ui, Button launch, Button abort) BuildBriefingPanel(RectTransform parent)
+    {
+        var font = GetOrCreateOrbitronFont();
+
+        // Dark panel background
+        var bg = parent.gameObject.AddComponent<UnityEngine.UI.Image>();
+        bg.color = new Color(0f, 0.02f, 0.01f, 0.92f);
+
+        // Title
+        var titleGO = new GameObject("BriefingTitle", typeof(RectTransform));
+        titleGO.transform.SetParent(parent, false);
+        var title = titleGO.AddComponent<TextMeshProUGUI>();
+        title.text      = "// MISSION  BRIEFING";
+        title.font      = font;
+        title.fontSize  = 32;
+        title.color     = NeonGreen;
+        title.alignment = TextAlignmentOptions.Center;
+        SetAnchors(title.rectTransform, new Vector2(0f, 0.87f), new Vector2(1f, 1f));
+
+        // Divider
+        var divGO = new GameObject("BriefDivider", typeof(RectTransform));
+        divGO.transform.SetParent(parent, false);
+        var divImg = divGO.AddComponent<UnityEngine.UI.Image>();
+        divImg.color = new Color(0f, 1f, 0.53f, 0.4f);
+        SetAnchors(divImg.rectTransform, new Vector2(0.03f, 0.852f), new Vector2(0.97f, 0.856f));
+
+        // Mission type text (runtime-filled by MissionBriefingUI)
+        var missionTypeGO = new GameObject("MissionTypeText", typeof(RectTransform));
+        missionTypeGO.transform.SetParent(parent, false);
+        var missionTypeTMP = missionTypeGO.AddComponent<TextMeshProUGUI>();
+        missionTypeTMP.text      = "// MISSION TYPE: RETRIEVAL";
+        missionTypeTMP.font      = font;
+        missionTypeTMP.fontSize  = 20;
+        missionTypeTMP.color     = new Color(0.75f, 1f, 0.8f);
+        missionTypeTMP.alignment = TextAlignmentOptions.Left;
+        SetAnchors(missionTypeTMP.rectTransform, new Vector2(0.05f, 0.74f), new Vector2(0.95f, 0.84f));
+
+        // Run counter
+        var runGO = new GameObject("RunCountText", typeof(RectTransform));
+        runGO.transform.SetParent(parent, false);
+        var runTMP = runGO.AddComponent<TextMeshProUGUI>();
+        runTMP.text      = "RUN #1";
+        runTMP.font      = font;
+        runTMP.fontSize  = 18;
+        runTMP.color     = new Color(0.5f, 0.7f, 0.55f);
+        runTMP.alignment = TextAlignmentOptions.Right;
+        SetAnchors(runTMP.rectTransform, new Vector2(0.60f, 0.74f), new Vector2(0.95f, 0.84f));
+
+        // Objective text
+        var objGO = new GameObject("ObjectiveText", typeof(RectTransform));
+        objGO.transform.SetParent(parent, false);
+        var objTMP = objGO.AddComponent<TextMeshProUGUI>();
+        objTMP.text      = "OBJECTIVE\nRETRIEVE ITEM [0/1]";
+        objTMP.font      = font;
+        objTMP.fontSize  = 22;
+        objTMP.color     = NeonGreen;
+        objTMP.alignment = TextAlignmentOptions.Left;
+        SetAnchors(objTMP.rectTransform, new Vector2(0.05f, 0.50f), new Vector2(0.95f, 0.72f));
+
+        // Suggested crew text
+        var crewGO = new GameObject("SuggestedCrewText", typeof(RectTransform));
+        crewGO.transform.SetParent(parent, false);
+        var crewTMP = crewGO.AddComponent<TextMeshProUGUI>();
+        crewTMP.text      = "SUGGESTED CREW\nSCOUT + ENGINEER";
+        crewTMP.font      = font;
+        crewTMP.fontSize  = 18;
+        crewTMP.color     = new Color(0.55f, 0.90f, 1f);
+        crewTMP.alignment = TextAlignmentOptions.Left;
+        SetAnchors(crewTMP.rectTransform, new Vector2(0.05f, 0.30f), new Vector2(0.95f, 0.48f));
+
+        // LAUNCH MISSION button
+        var launchRT = BuildButton(parent, "LAUNCH  MISSION", font);
+        SetAnchors(launchRT, new Vector2(0.02f, 0.13f), new Vector2(0.62f, 0.27f));
+        var launchBtn = launchRT.GetComponent<Button>();
+
+        // ABORT button
+        var abortRT = BuildButton(parent, "ABORT", font);
+        SetAnchors(abortRT, new Vector2(0.65f, 0.13f), new Vector2(0.98f, 0.27f));
+        var abortBtn = abortRT.GetComponent<Button>();
+
+        // MissionBriefingUI component
+        var briefUI = parent.gameObject.AddComponent<MissionBriefingUI>();
+        var briefSO = new SerializedObject(briefUI);
+        briefSO.FindProperty("missionTypeText").objectReferenceValue   = missionTypeTMP;
+        briefSO.FindProperty("objectiveText").objectReferenceValue     = objTMP;
+        briefSO.FindProperty("suggestedCrewText").objectReferenceValue = crewTMP;
+        briefSO.FindProperty("runCountText").objectReferenceValue      = runTMP;
+        briefSO.ApplyModifiedPropertiesWithoutUndo();
+
+        return (briefUI, launchBtn, abortBtn);
+    }
+
+    // -------------------------------------------------------------------------
     //  Bootstrap
     // -------------------------------------------------------------------------
 
@@ -1673,7 +2314,25 @@ public static class MenuSceneBuilder
         so.FindProperty("desktopRigRoot").objectReferenceValue = desktopRoot;
         so.FindProperty("vrRigRoot").objectReferenceValue      = vrRoot;
         so.FindProperty("desktopCamera").objectReferenceValue  = desktopCam;
+
+        // Wire EventSystem UI modules so MenuBoot can switch them on VR activation
+        var es = Object.FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>();
+        if (es != null)
+        {
+            so.FindProperty("desktopInputModule").objectReferenceValue =
+                es.GetComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+            so.FindProperty("xrInputModule").objectReferenceValue =
+                es.GetComponent<UnityEngine.XR.Interaction.Toolkit.UI.XRUIInputModule>();
+        }
+
+        // Wire CinemachineBrain on desktop camera so MenuBoot can disable it in VR
+        var brain = desktopCam != null ? desktopCam.GetComponent<CinemachineBrain>() : null;
+        so.FindProperty("cinemachineBrain").objectReferenceValue = brain;
+
         so.ApplyModifiedPropertiesWithoutUndo();
+
+        // Add VR ray pointer to the right-hand anchor inside the VR rig
+        AddVRRayPointers(vrRoot);
 
         // 3D Door Transition Rig dynamic creation
         var doorRig = new GameObject("TransitionDoorRig");
@@ -1711,10 +2370,78 @@ public static class MenuSceneBuilder
         doorCtrlSO.FindProperty("actionSpeed").floatValue = 3.0f;
         doorCtrlSO.ApplyModifiedPropertiesWithoutUndo();
 
+        var hangarDoor = doorRig.AddComponent<HangarDoor>();
+        var hangarDoorSO = new SerializedObject(hangarDoor);
+        hangarDoorSO.FindProperty("panelLeft").objectReferenceValue = leftPanel.transform;
+        hangarDoorSO.FindProperty("panelRight").objectReferenceValue = rightPanel.transform;
+        hangarDoorSO.FindProperty("slideDistance").floatValue = 1.4f;
+        hangarDoorSO.FindProperty("openDuration").floatValue = 1.4f;
+        hangarDoorSO.FindProperty("closeDuration").floatValue = 1.0f;
+        hangarDoorSO.FindProperty("registerAsEntryDoor").boolValue = true;
+        hangarDoorSO.ApplyModifiedPropertiesWithoutUndo();
+
         var transMgr = mgrGO.AddComponent<TransitionManager>();
         var transMgrSO = new SerializedObject(transMgr);
         transMgrSO.FindProperty("doorController").objectReferenceValue = doorCtrl;
         transMgrSO.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    // Attaches a LineRenderer + VRRayPointer to each detectable hand anchor in the VR rig.
+    // Searches by common hand anchor names used by XR Interaction Toolkit demos.
+    static void AddVRRayPointers(GameObject vrRoot)
+    {
+        if (vrRoot == null) return;
+
+        string[] handNames = { "Right Hand", "Right Controller", "RightHand", "Right Hand Interaction Visual" };
+        Transform rightHand = FindDeepTransform(vrRoot.transform, handNames);
+
+        if (rightHand == null)
+        {
+            // Fallback: create a dedicated pointer anchor at a plausible right-hand position
+            var anchor = new GameObject("VR_RightRayAnchor");
+            anchor.transform.SetParent(vrRoot.transform, false);
+            anchor.transform.localPosition = new Vector3(0.25f, 1.1f, 0.25f);
+            anchor.transform.localRotation = Quaternion.Euler(0f, 0f, 0f);
+            rightHand = anchor.transform;
+        }
+
+        AttachRayPointer(rightHand.gameObject);
+
+        // Left hand optional — mirror pointer
+        string[] leftNames = { "Left Hand", "Left Controller", "LeftHand", "Left Hand Interaction Visual" };
+        Transform leftHand = FindDeepTransform(vrRoot.transform, leftNames);
+        if (leftHand != null)
+            AttachRayPointer(leftHand.gameObject);
+    }
+
+    static void AttachRayPointer(GameObject go)
+    {
+        if (go == null) return;
+        if (go.GetComponent<VRRayPointer>() != null) return;  // already present
+
+        var lr = go.GetComponent<LineRenderer>() ?? go.AddComponent<LineRenderer>();
+        go.AddComponent<VRRayPointer>();
+    }
+
+    static Transform FindDeepTransform(Transform root, string[] names)
+    {
+        foreach (string name in names)
+        {
+            var found = FindDeepTransformByName(root, name);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    static Transform FindDeepTransformByName(Transform root, string name)
+    {
+        if (root.name.Equals(name, System.StringComparison.OrdinalIgnoreCase)) return root;
+        for (int i = 0; i < root.childCount; i++)
+        {
+            var result = FindDeepTransformByName(root.GetChild(i), name);
+            if (result != null) return result;
+        }
+        return null;
     }
 
     // -------------------------------------------------------------------------
@@ -1871,12 +2598,15 @@ public static class MenuSceneBuilder
         // 1. AudioManager setup
         var audioMgrGO = new GameObject("AudioManager");
         var audioMgr = audioMgrGO.AddComponent<AudioManager>();
-        
+
         var hoverClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_hover1.wav");
         var clickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_click_confirm1.wav");
         var errorClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_error1.wav");
         var typingClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_typing1.wav");
         var bootClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/ui_boot.wav");
+        var menuThemeClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/NewTrack1.mp3");
+        var combatClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/NewTrack2.mp3");
+        var enemyDeathClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/vg2/enemy_death_snail1.wav");
 
         var audioMgrSO = new SerializedObject(audioMgr);
         audioMgrSO.FindProperty("uiHoverClip").objectReferenceValue = hoverClip;
@@ -1884,6 +2614,12 @@ public static class MenuSceneBuilder
         audioMgrSO.FindProperty("uiErrorClip").objectReferenceValue = errorClip;
         audioMgrSO.FindProperty("uiTypingClip").objectReferenceValue = typingClip;
         audioMgrSO.FindProperty("uiBootClip").objectReferenceValue = bootClip;
+        audioMgrSO.FindProperty("menuThemeClip").objectReferenceValue = menuThemeClip;
+        audioMgrSO.FindProperty("menuThemeVolume").floatValue = 0.62f;
+        audioMgrSO.FindProperty("combatIntensityClip").objectReferenceValue = combatClip;
+        audioMgrSO.FindProperty("combatThemeVolume").floatValue = 0.72f;
+        audioMgrSO.FindProperty("enemyDeathClip").objectReferenceValue = enemyDeathClip;
+        audioMgrSO.FindProperty("playMenuThemeOnMenuScene").boolValue = true;
         audioMgrSO.ApplyModifiedPropertiesWithoutUndo();
 
         // 2. Global Bunker Hum (Room Ambient)
@@ -1976,5 +2712,65 @@ public static class MenuSceneBuilder
         go.transform.localScale = new Vector3(0.025f, dir.magnitude * 0.5f, 0.025f);
         go.transform.rotation = Quaternion.FromToRotation(Vector3.up, dir);
         SetMeshEmissive(go, new Color(0.01f, 0.01f, 0.01f), NeonGreen * 0.8f);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Post-Processing
+    // -------------------------------------------------------------------------
+
+    const string MenuPostProcessPath = "Assets/Settings/MenuPostProcess.asset";
+
+    static void CreateMenuPostProcessVolume()
+    {
+        var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+        profile.name = "MenuPostProcess";
+
+        // Bloom: aggressive bloom so every neon emissive glows hard with halo.
+        var bloom = profile.Add<Bloom>(false);
+        bloom.active = true;
+        bloom.intensity.overrideState          = true; bloom.intensity.value          = 1.8f;
+        bloom.threshold.overrideState          = true; bloom.threshold.value          = 0.42f;
+        bloom.scatter.overrideState            = true; bloom.scatter.value            = 0.75f;
+        bloom.highQualityFiltering.overrideState = true; bloom.highQualityFiltering.value = true;
+        bloom.tint.overrideState = true; bloom.tint.value = new Color(0.7f, 1f, 0.85f);
+
+        // Vignette: heavier dark corners for terminal-screen focus feel.
+        var vignette = profile.Add<Vignette>(false);
+        vignette.active = true;
+        vignette.intensity.overrideState  = true; vignette.intensity.value  = 0.48f;
+        vignette.smoothness.overrideState = true; vignette.smoothness.value = 0.65f;
+        vignette.rounded.overrideState    = true; vignette.rounded.value    = true;
+
+        // ACES tonemapping for filmic HDR — essential with HDR bloom.
+        var tonemapping = profile.Add<Tonemapping>(false);
+        tonemapping.active = true;
+        tonemapping.mode.overrideState = true;
+        tonemapping.mode.value = TonemappingMode.ACES;
+
+        // Color adjustments: slight desaturation of non-neon tones + exposure boost.
+        var colorAdj = profile.Add<ColorAdjustments>(false);
+        colorAdj.active = true;
+        colorAdj.postExposure.overrideState     = true; colorAdj.postExposure.value     = 0.25f;
+        colorAdj.contrast.overrideState         = true; colorAdj.contrast.value         = 20f;
+        colorAdj.saturation.overrideState       = true; colorAdj.saturation.value       = -12f;
+        colorAdj.hueShift.overrideState         = true; colorAdj.hueShift.value         = 0f;
+
+        // Film grain: subtle noise for industrial grit.
+        var grain = profile.Add<FilmGrain>(false);
+        grain.active = true;
+        grain.type.overrideState                  = true; grain.type.value                  = FilmGrainLookup.Thin1;
+        grain.intensity.overrideState             = true; grain.intensity.value             = 0.07f;
+        grain.response.overrideState              = true; grain.response.value              = 0.8f;
+
+        if (AssetDatabase.LoadAssetAtPath<VolumeProfile>(MenuPostProcessPath) != null)
+            AssetDatabase.DeleteAsset(MenuPostProcessPath);
+        AssetDatabase.CreateAsset(profile, MenuPostProcessPath);
+        AssetDatabase.SaveAssets();
+
+        var volGO = new GameObject("PostProcessVolume");
+        var vol   = volGO.AddComponent<Volume>();
+        vol.isGlobal      = true;
+        vol.priority      = 10f;
+        vol.sharedProfile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(MenuPostProcessPath);
     }
 }

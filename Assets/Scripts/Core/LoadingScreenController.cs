@@ -1,4 +1,5 @@
 using System.Collections;
+using TMPro;
 using UnityEngine;
 
 [DisallowMultipleComponent]
@@ -8,7 +9,7 @@ public sealed class LoadingScreenController : MonoBehaviour
     [SerializeField] Transform progressBarFill;
 
     [Header("Text")]
-    [SerializeField] TextMesh loadingText;
+    [SerializeField] TextMeshPro loadingText;
 
     [Header("Lighting")]
     [SerializeField] Light loadingLight;

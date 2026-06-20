@@ -10,6 +10,7 @@ public sealed class CockpitStarfield : MonoBehaviour
     [SerializeField] Transform streakLayer;
     [SerializeField] Transform nebulaLayer;
     [SerializeField] Transform planetLayer;
+    [SerializeField] Transform planetBody;
     [SerializeField] Transform galaxyLayer;
 
     [Header("Motion")]
@@ -19,20 +20,33 @@ public sealed class CockpitStarfield : MonoBehaviour
     [SerializeField] float nebulaRollSpeed = 0.06f;
     [SerializeField] float streakPulseSpeed = 1.45f;
     [SerializeField] float streakPulseAmount = 0.18f;
-    [SerializeField] float planetYawSpeed = 0.05f;
+    [SerializeField] float planetYawSpeed = 0.025f;
+    [SerializeField] float planetSelfYawSpeed = 0.9f;
     [SerializeField] float galaxyYawSpeed = 0.02f;
 
     readonly List<Transform> streaks = new List<Transform>(64);
     readonly List<Vector3> streakBaseScales = new List<Vector3>(64);
 
+    Transform planetSphere;
+
     void Awake()
     {
         CacheStreaks();
+        FindPlanetSphere();
     }
 
     void OnEnable()
     {
         CacheStreaks();
+        FindPlanetSphere();
+    }
+
+    void FindPlanetSphere()
+    {
+        if (planetLayer != null)
+        {
+            planetSphere = planetLayer.Find("BiopunkPlanetSphere");
+        }
     }
 
     void Update()
@@ -53,6 +67,12 @@ public sealed class CockpitStarfield : MonoBehaviour
 
         if (planetLayer != null)
             planetLayer.Rotate(Vector3.up, planetYawSpeed * dt, Space.World);
+
+        if (planetSphere != null)
+            planetSphere.Rotate(Vector3.up, 0.45f * dt, Space.Self);
+
+        if (planetBody != null)
+            planetBody.Rotate(Vector3.up, planetSelfYawSpeed * dt, Space.Self);
 
         if (galaxyLayer != null)
             galaxyLayer.Rotate(Vector3.up, galaxyYawSpeed * dt, Space.World);

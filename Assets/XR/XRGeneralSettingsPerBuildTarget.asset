@@ -62,6 +62,7 @@ MonoBehaviour:
   m_AutomaticLoading: 0
   m_AutomaticRunning: 0
   m_Loaders:
+  - {fileID: 11400000, guid: 4f93791605839850b8f33b19d52daf08, type: 2}
   - {fileID: 11400000, guid: 77d11f8d36eb6eea685bb60e2e7e64cb, type: 2}
 --- !u!114 &2472980977264242843
 MonoBehaviour:

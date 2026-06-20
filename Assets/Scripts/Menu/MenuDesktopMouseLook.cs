@@ -5,6 +5,8 @@ using UnityEngine.InputSystem;
 public sealed class MenuDesktopMouseLook : MonoBehaviour
 {
     [SerializeField] float sensitivity = 1.8f;
+    public float Sensitivity { get => sensitivity; set => sensitivity = value; }
+
     private float rotationX = 0f;
     private float rotationY = 0f;
 
@@ -13,8 +15,8 @@ public sealed class MenuDesktopMouseLook : MonoBehaviour
 
     void Start()
     {
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
 
         Vector3 rot = transform.localEulerAngles;
         rotationY = rot.y;
@@ -23,22 +25,17 @@ public sealed class MenuDesktopMouseLook : MonoBehaviour
 
     void Update()
     {
-        var mouse    = Mouse.current;
-        var keyboard = Keyboard.current;
+        var mouse = Mouse.current;
+        if (mouse == null) return;
 
-        if (Cursor.lockState != CursorLockMode.Locked)
+        if (mouse.rightButton.isPressed)
         {
-            // Toggle cursor lock back with left click
-            if (mouse != null && mouse.leftButton.wasPressedThisFrame)
+            if (Cursor.lockState != CursorLockMode.Locked)
             {
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
             }
-            return;
-        }
 
-        if (mouse != null)
-        {
             Vector2 delta  = mouse.delta.ReadValue();
             float mouseX   = delta.x * sensitivity * k_PixelScale;
             float mouseY   = delta.y * sensitivity * k_PixelScale;
@@ -49,11 +46,14 @@ public sealed class MenuDesktopMouseLook : MonoBehaviour
 
             transform.localRotation = Quaternion.Euler(rotationX, rotationY, 0f);
         }
-
-        if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+        else
         {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
+            if (Cursor.lockState != CursorLockMode.None)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
         }
     }
 }
+

@@ -46,6 +46,12 @@ public sealed class MapGenerator : MonoBehaviour
     private Transform _playerTransform;
     private List<RoomCell> _roomsList = new List<RoomCell>();
 
+    public event System.Action<RoomCell[,]> OnMapGenerated;
+    public RoomCell[,] Grid      => _grid;
+    public int         GridWidth  => gridWidth;
+    public int         GridLength => gridLength;
+    public float       CellSize   => cellSize;
+
     void Start()
     {
         // Fallbacks for materials if not assigned
@@ -237,6 +243,8 @@ public sealed class MapGenerator : MonoBehaviour
                 _roomsList.Add(cell);
             }
         }
+
+        OnMapGenerated?.Invoke(_grid);
     }
 
     void BuildWall(string name, Transform parent, Vector3 localPos, Vector3 scale)

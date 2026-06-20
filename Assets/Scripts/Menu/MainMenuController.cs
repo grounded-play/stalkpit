@@ -8,11 +8,11 @@ public class MainMenuController : MonoBehaviour
 {
     [Header("Scenes")]
     [SerializeField] string gameSceneName = "SampleScene";
-    [SerializeField] HangarDoor exitDoor;
 
     [Header("Panels")]
     [SerializeField] GameObject mainPanel;
     [SerializeField] GameObject settingsPanel;
+    [SerializeField] GameObject briefingPanel;
 
     [Header("Cinemachine Cameras")]
     [SerializeField] CinemachineCamera vcamMain;
@@ -65,10 +65,29 @@ public class MainMenuController : MonoBehaviour
 
     public void OnPlay()
     {
+        if (briefingPanel != null)
+        {
+            if (MissionManager.Instance != null)
+                MissionManager.Instance.AssignMission();
+
+            if (mainPanel) mainPanel.SetActive(false);
+            briefingPanel.SetActive(true);
+            return;
+        }
+
+        LaunchGame();
+    }
+
+    public void LaunchGame()
+    {
         if (TransitionManager.Instance != null)
             TransitionManager.Instance.TransitionToScene(gameSceneName);
         else
+        {
+            if (AudioManager.Instance != null)
+                AudioManager.Instance.StopMenuTheme(0.6f);
             SceneManager.LoadScene(gameSceneName);
+        }
     }
 
     public void OnSettings()
@@ -79,7 +98,23 @@ public class MainMenuController : MonoBehaviour
 
     public void OnBack()
     {
-        if (settingsPanel) settingsPanel.SetActive(false);
+        if (settingsPanel != null && settingsPanel.activeSelf)
+        {
+            settingsPanel.SetActive(false);
+            if (mainPanel) mainPanel.SetActive(true);
+            return;
+        }
+        if (briefingPanel != null && briefingPanel.activeSelf)
+        {
+            OnBriefingBack();
+            return;
+        }
+        if (mainPanel) mainPanel.SetActive(true);
+    }
+
+    public void OnBriefingBack()
+    {
+        if (briefingPanel) briefingPanel.SetActive(false);
         if (mainPanel)    mainPanel.SetActive(true);
     }
 

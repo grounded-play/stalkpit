@@ -1,8 +1,16 @@
 using System.Collections;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 public sealed class SplashSequence : MonoBehaviour
 {
+    [Header("Dev Splash Overlay")]
+    [SerializeField] CanvasGroup devSplashGroup;
+    [SerializeField] float devSplashFadeIn  = 0.55f;
+    [SerializeField] float devSplashHold    = 2.0f;
+    [SerializeField] float devSplashFadeOut = 0.55f;
+
     [Header("Scene References")]
     [SerializeField] HangarDoor exitDoor;
 
@@ -12,7 +20,7 @@ public sealed class SplashSequence : MonoBehaviour
     [Header("Timing")]
     [SerializeField] float titleHoldDuration = 2.5f;
     [SerializeField] float logoDuration      = 1.8f;
-    [SerializeField] bool  skipInEditor      = false;
+    [SerializeField] bool  skipInEditor      = true;
 
     [Header("Logo")]
     [SerializeField] Transform logoRoot;
@@ -25,18 +33,18 @@ public sealed class SplashSequence : MonoBehaviour
     [SerializeField] ParticleSystem ambientParticles;
 
     [Header("Text")]
-    [SerializeField] TextMesh[] subtitleTexts;
+    [SerializeField] TextMeshPro[] subtitleTexts;
 
     [Header("Audio")]
     [SerializeField] AudioSource musicSource;
     [SerializeField] AudioClip   introMusic;
 
-    const float LightFadeInDuration = 1.5f;
+    const float LightFadeInDuration  = 1.5f;
     const float OverallFadeInDuration = 2.0f;
-    const float LightDimIntensity   = 0.3f;
-    const float SubtitleFadeDuration = 0.5f;
-    const float SubtitleGapDuration  = 0.3f;
-    const float PulseDuration        = 0.8f;
+    const float LightDimIntensity    = 0.3f;
+    const float SubtitleFadeDuration  = 0.5f;
+    const float SubtitleGapDuration   = 0.3f;
+    const float PulseDuration         = 0.8f;
 
     void Start()
     {
@@ -60,6 +68,16 @@ public sealed class SplashSequence : MonoBehaviour
             yield break;
         }
 
+        // ── Dev company splash ────────────────────────────────────────────────
+        // The dev splash overlay sits in Screen Space - Overlay and renders on
+        // top of the VRFadeController's black quad, so this always shows first.
+        if (devSplashGroup != null)
+            yield return StartCoroutine(PlayDevSplash());
+
+        if (AudioManager.Instance != null)
+            AudioManager.Instance.PlayUIBoot();
+
+        // ── Main 3D splash sequence ───────────────────────────────────────────
         if (ambientParticles != null)
             ambientParticles.Play();
 
@@ -81,6 +99,39 @@ public sealed class SplashSequence : MonoBehaviour
         yield return new WaitForSeconds(titleHoldDuration);
 
         BeginTransition();
+    }
+
+    IEnumerator PlayDevSplash()
+    {
+        if (devSplashGroup == null) yield break;
+
+        devSplashGroup.alpha = 0f;
+        devSplashGroup.gameObject.SetActive(true);
+        devSplashGroup.interactable = false;
+        devSplashGroup.blocksRaycasts = false;
+
+        // Fade in
+        float elapsed = 0f;
+        while (elapsed < devSplashFadeIn)
+        {
+            elapsed += Time.deltaTime;
+            devSplashGroup.alpha = Mathf.Clamp01(elapsed / devSplashFadeIn);
+            yield return null;
+        }
+        devSplashGroup.alpha = 1f;
+
+        yield return new WaitForSeconds(devSplashHold);
+
+        // Fade out
+        elapsed = 0f;
+        while (elapsed < devSplashFadeOut)
+        {
+            elapsed += Time.deltaTime;
+            devSplashGroup.alpha = 1f - Mathf.Clamp01(elapsed / devSplashFadeOut);
+            yield return null;
+        }
+        devSplashGroup.alpha = 0f;
+        devSplashGroup.gameObject.SetActive(false);
     }
 
     void BeginTransition()
@@ -122,7 +173,7 @@ public sealed class SplashSequence : MonoBehaviour
         while (elapsed < logoDuration)
         {
             elapsed += Time.deltaTime;
-            float rawT = Mathf.Clamp01(elapsed / logoDuration);
+            float rawT  = Mathf.Clamp01(elapsed / logoDuration);
             float curveT = logoScaleCurve.Evaluate(rawT);
             logoRoot.localScale = Vector3.one * curveT;
             yield return null;
@@ -135,27 +186,18 @@ public sealed class SplashSequence : MonoBehaviour
     {
         if (subtitleTexts == null) yield break;
 
-        foreach (TextMesh tm in subtitleTexts)
+        foreach (TextMeshPro tmp in subtitleTexts)
         {
-            if (tm == null) continue;
-
-            Renderer r = tm.GetComponent<Renderer>();
-            if (r == null) continue;
+            if (tmp == null) continue;
 
             float elapsed = 0f;
             while (elapsed < SubtitleFadeDuration)
             {
                 elapsed += Time.deltaTime;
-                float t = Mathf.Clamp01(elapsed / SubtitleFadeDuration);
-                Color c = r.material.color;
-                c.a = t;
-                r.material.color = c;
+                tmp.alpha = Mathf.Clamp01(elapsed / SubtitleFadeDuration);
                 yield return null;
             }
-
-            Color final = r.material.color;
-            final.a = 1f;
-            r.material.color = final;
+            tmp.alpha = 1f;
 
             yield return new WaitForSeconds(SubtitleGapDuration);
         }
@@ -201,14 +243,9 @@ public sealed class SplashSequence : MonoBehaviour
     void SetSubtitleAlpha(float alpha)
     {
         if (subtitleTexts == null) return;
-        foreach (TextMesh tm in subtitleTexts)
+        foreach (TextMeshPro tmp in subtitleTexts)
         {
-            if (tm == null) continue;
-            Renderer r = tm.GetComponent<Renderer>();
-            if (r == null) continue;
-            Color c = r.material.color;
-            c.a = alpha;
-            r.material.color = c;
+            if (tmp != null) tmp.alpha = alpha;
         }
     }
 

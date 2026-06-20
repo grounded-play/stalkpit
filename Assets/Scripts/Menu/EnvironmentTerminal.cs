@@ -74,7 +74,7 @@ public sealed class EnvironmentTerminal : MonoBehaviour
     {
         if (GameSceneManager.Instance != null)
         {
-            GameSceneManager.Instance.Extract();
+            GameSceneManager.Instance.CompleteExtraction();
         }
     }
 

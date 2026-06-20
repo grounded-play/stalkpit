@@ -13,14 +13,34 @@ public sealed class GameSceneManager : MonoBehaviour
 
     [Header("Terminal & Pickups")]
     [SerializeField] GameObject terminalPrefab;
+    [SerializeField] GameObject o2GeneratorPrefab;
     [SerializeField] GameObject o2PickupPrefab;
     [SerializeField] GameObject healthPickupPrefab;
     [SerializeField] GameObject scrapPickupPrefab;
 
-    private int _scrapCount = 0;
-    public int ScrapCount => _scrapCount;
+    [Header("Extraction & Summary UI")]
+    [SerializeField] GameObject countdownOverlay;
+    [SerializeField] TMPro.TextMeshProUGUI countdownText;
+    [SerializeField] GameObject summaryOverlay;
+    [SerializeField] TMPro.TextMeshProUGUI summaryTypewriterText;
+    [SerializeField] TMPro.TextMeshProUGUI summaryRatingText;
+    [SerializeField] UnityEngine.UI.Button summaryRetryBtn;
+    [SerializeField] UnityEngine.UI.Button summaryQuitBtn;
 
-    public event Action<int> OnScrapChanged;
+    private int   _scrapCount;
+    private float _missionElapsed;
+    private bool  _missionActive;
+    private System.Collections.Generic.HashSet<string> _exploredRooms = new System.Collections.Generic.HashSet<string>() { "0,0" };
+    private Vector2Int _lastExploredRoom = Vector2Int.zero;
+    private string _summaryCauseOverride;
+
+    public int   ScrapCount       => _scrapCount;
+    public float MissionElapsed   => _missionElapsed;
+    public bool  MissionActive    => _missionActive;
+
+    public event Action<int>   OnScrapChanged;
+    public event Action<float> OnMissionTimeUpdate;
+    public event Action<int, int> OnRoomExplored;
 
     void Awake()
     {
@@ -32,8 +52,22 @@ public sealed class GameSceneManager : MonoBehaviour
         Instance = this;
     }
 
+    void Update()
+    {
+        if (_missionActive)
+        {
+            _missionElapsed += Time.deltaTime;
+            OnMissionTimeUpdate?.Invoke(_missionElapsed);
+        }
+    }
+
     void Start()
     {
+        _missionActive = true;
+
+        if (summaryRetryBtn != null) summaryRetryBtn.onClick.AddListener(HandleRetry);
+        if (summaryQuitBtn != null) summaryQuitBtn.onClick.AddListener(HandleReturn);
+
         // Generate seeded map
         if (mapGenerator != null)
         {
@@ -43,7 +77,8 @@ public sealed class GameSceneManager : MonoBehaviour
             // Move player rig to start position
             if (playerRigRoot != null)
             {
-                playerRigRoot.position = mapGenerator.GetStartRoomPosition();
+                playerRigRoot.position = mapGenerator.transform.position
+                                       + mapGenerator.GetStartRoomPosition();
             }
 
             SpawnLevelEntities();
@@ -67,37 +102,81 @@ public sealed class GameSceneManager : MonoBehaviour
     {
         if (mapGenerator == null) return;
 
-        // Spawn end terminal at end room position
+        // All spawn positions are relative to the MapGenerator's world position,
+        // because the dungeon rooms are children of MapGenerator at their offset.
+        Vector3 genOrigin = mapGenerator.transform.position;
+        float   cell      = mapGenerator.CellSize;
+
+        // Spawn end terminal at the dungeon's far-corner room
         if (terminalPrefab != null)
         {
-            Vector3 endPos = mapGenerator.GetEndRoomPosition() + Vector3.up * 0.5f;
+            Vector3 endPos = genOrigin + mapGenerator.GetEndRoomPosition() + Vector3.up * 0.5f;
             Instantiate(terminalPrefab, endPos, Quaternion.identity, transform);
         }
 
-        // Spawn O2/Health/Scrap pickups randomly in rooms
-        // Grid size is 9x9
-        for (int x = 0; x < 9; x++)
+        if (o2GeneratorPrefab != null)
         {
-            for (int z = 0; z < 9; z++)
+            Vector3 startPos = genOrigin + mapGenerator.GetStartRoomPosition() + new Vector3(-0.85f, 0f, -0.85f);
+            Instantiate(o2GeneratorPrefab, startPos, Quaternion.identity, transform);
+        }
+        else
+        {
+            Vector3 startPos = genOrigin + mapGenerator.GetStartRoomPosition() + new Vector3(-0.85f, 0f, -0.85f);
+            O2RefillStation.CreateRuntimeProp(startPos, transform);
+        }
+
+        // Spawn extraction terminal at the start room position (0,0)
+        if (terminalPrefab != null)
+        {
+            Vector3 startPos = genOrigin + mapGenerator.GetStartRoomPosition() + Vector3.up * 0.5f;
+            var extTerminal = Instantiate(terminalPrefab, startPos, Quaternion.identity, transform);
+            extTerminal.name = "ExtractionTerminal";
+
+            var envTerm = extTerminal.GetComponent<EnvironmentTerminal>();
+            if (envTerm != null)
             {
-                // Skip start and end rooms
-                if ((x == 0 && z == 0) || (x == 8 && z == 8)) continue;
+                Destroy(envTerm);
+            }
+            extTerminal.AddComponent<ExtractionTerminal>();
+        }
 
-                // 25% chance to spawn an O2 pickup
+        SpawnRetrievalObjective(genOrigin);
+
+        int w = mapGenerator.GridWidth;
+        int l = mapGenerator.GridLength;
+        for (int x = 0; x < w; x++)
+        {
+            for (int z = 0; z < l; z++)
+            {
+                if ((x == 0 && z == 0) || (x == w - 1 && z == l - 1)) continue;
+
+                float jx = UnityEngine.Random.Range(-0.8f, 0.8f);
+                float jz = UnityEngine.Random.Range(-0.8f, 0.8f);
+                Vector3 roomCenter = genOrigin + new Vector3(x * cell + jx, 0f, z * cell + jz);
+
                 if (UnityEngine.Random.value < 0.25f && o2PickupPrefab != null)
-                {
-                    Vector3 pos = new Vector3(x * 3f + UnityEngine.Random.Range(-0.8f, 0.8f), 0.5f, z * 3f + UnityEngine.Random.Range(-0.8f, 0.8f));
-                    Instantiate(o2PickupPrefab, pos, Quaternion.identity, transform);
-                }
+                    Instantiate(o2PickupPrefab, roomCenter + Vector3.up * 0.5f, Quaternion.identity, transform);
 
-                // 15% chance to spawn scrap
                 if (UnityEngine.Random.value < 0.15f && scrapPickupPrefab != null)
-                {
-                    Vector3 pos = new Vector3(x * 3f + UnityEngine.Random.Range(-0.8f, 0.8f), 0.4f, z * 3f + UnityEngine.Random.Range(-0.8f, 0.8f));
-                    Instantiate(scrapPickupPrefab, pos, Quaternion.identity, transform);
-                }
+                    Instantiate(scrapPickupPrefab, roomCenter + Vector3.up * 0.4f, Quaternion.identity, transform);
             }
         }
+    }
+
+    void SpawnRetrievalObjective(Vector3 genOrigin)
+    {
+        var mission = MissionManager.Instance;
+        if (mission == null)
+            return;
+
+        var data = mission.CurrentMission;
+        if (data.type != MissionManager.MissionType.RETRIEVAL || data.objectiveComplete)
+            return;
+
+        int objectiveX = Mathf.Max(0, mapGenerator.GridWidth - 1);
+        int objectiveZ = Mathf.Max(0, mapGenerator.GridLength - 1);
+        Vector3 objectivePos = genOrigin + mapGenerator.GetEndRoomPosition() + new Vector3(0f, 0.15f, -0.72f);
+        MissionObjectivePickup.CreateRuntimeProp(objectivePos, objectiveX, objectiveZ, transform);
     }
 
     public void AddScrap(int amount)
@@ -106,14 +185,227 @@ public sealed class GameSceneManager : MonoBehaviour
         OnScrapChanged?.Invoke(_scrapCount);
     }
 
-    public void Extract()
+    public int ExploredRoomsCount => _exploredRooms.Count;
+    public Vector2Int LastExploredRoom => _lastExploredRoom;
+
+    public bool IsRoomExplored(int x, int z)
     {
-        StartCoroutine(ExtractRoutine());
+        return _exploredRooms.Contains(RoomKey(x, z));
     }
 
-    private IEnumerator ExtractRoutine()
+    public void ReportRoomExplored(int x, int z)
     {
-        yield return new WaitForSeconds(0.5f);
+        _lastExploredRoom = new Vector2Int(x, z);
+
+        string key = RoomKey(x, z);
+        if (_exploredRooms.Add(key))
+        {
+            var mission = MissionManager.Instance;
+            if (mission != null && mission.CurrentMission.type == MissionManager.MissionType.SURVEY)
+                mission.ReportProgress(1);
+
+            OnRoomExplored?.Invoke(x, z);
+        }
+    }
+
+    static string RoomKey(int x, int z) => $"{x},{z}";
+
+    public void UpdateCountdownHUD(int seconds)
+    {
+        if (countdownOverlay != null)
+        {
+            countdownOverlay.SetActive(true);
+        }
+        if (countdownText != null)
+        {
+            countdownText.text = $"// EXTRACTION INITIATED\nEXTRACTING IN :{seconds:00}";
+        }
+    }
+
+    public void HideCountdownHUD()
+    {
+        if (countdownOverlay != null)
+        {
+            countdownOverlay.SetActive(false);
+        }
+    }
+
+    public void CompleteMission(bool success)
+    {
+        if (!_missionActive) return;
+        _missionActive = false;
+
+        if (success)
+        {
+            MissionManager.Instance?.IncrementRunCount();
+
+            try
+            {
+                if (AchievementManager.Instance != null)
+                    AchievementManager.Instance.Unlock("FIRST_EXTRACT");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[GameSceneManager] Failed to unlock FIRST_EXTRACT: {ex.Message}");
+            }
+        }
+
+        StartCoroutine(ShowSummaryOverlayRoutine(success));
+    }
+
+    public void CompleteExtraction()
+    {
+        bool objectiveComplete = IsCurrentMissionObjectiveComplete();
+        _summaryCauseOverride = objectiveComplete
+            ? "EXTRACTION COMPLETE"
+            : "EXTRACTED WITHOUT PRIMARY OBJECTIVE";
+        CompleteMission(objectiveComplete);
+    }
+
+    bool IsCurrentMissionObjectiveComplete()
+    {
+        var mission = MissionManager.Instance;
+        if (mission == null)
+            return true;
+
+        var data = mission.CurrentMission;
+        return data.objectiveComplete || data.objectiveGoal <= 0;
+    }
+
+    IEnumerator ShowSummaryOverlayRoutine(bool success)
+    {
+        HideCountdownHUD();
+
+        // Pause/stop survival timer by disabling depletion rate
+        var survival = SurvivalSystem.Instance;
+        if (survival != null)
+        {
+            // We can stop health/O2 depletion by modifying depletion rate or disabling the script
+            survival.enabled = false;
+        }
+
+        if (summaryOverlay != null)
+        {
+            summaryOverlay.SetActive(true);
+        }
+
+        int score = CalculateScore(success);
+        string rating = GetLetterRating(score);
+
+        int personalBest = PlayerPrefs.GetInt("PersonalBestScore", 0);
+        bool isNewBest = score > personalBest;
+        if (isNewBest)
+        {
+            PlayerPrefs.SetInt("PersonalBestScore", score);
+            PlayerPrefs.Save();
+        }
+
+        string statusText = success ? "MISSION SUCCESS" : "MISSION FAILED";
+        string causeText = !string.IsNullOrEmpty(_summaryCauseOverride)
+            ? _summaryCauseOverride
+            : (success ? "EXTRACTION COMPLETE" : "O2 DEPLETION / CRITICAL FAILURE");
+        
+        string reportText = $"// STALKPIT COMMAND SYSTEM\n" +
+                            $"// RUN REPORT: {statusText}\n" +
+                            $"--------------------------------\n" +
+                            $"CAUSE: {causeText}\n" +
+                            $"SCRAP COLLECTED: {_scrapCount} UNITS\n" +
+                            $"ELAPSED TIME: {FormatTime(_missionElapsed)}\n" +
+                            $"ROOMS EXPLORED: {ExploredRoomsCount}\n" +
+                            $"CREW SURVIVED: {GetCrewSurvivorsCount()}/3\n" +
+                            $"TOTAL RUN SCORE: {score} PTS\n" +
+                            $"--------------------------------\n" +
+                            $"{(isNewBest ? "NEW PERSONAL BEST ACHIEVED!\n" : $"PERSONAL BEST: {personalBest} PTS\n")}";
+
+        if (summaryTypewriterText != null)
+        {
+            summaryTypewriterText.text = "";
+            for (int i = 0; i < reportText.Length; i++)
+            {
+                summaryTypewriterText.text += reportText[i];
+                if (AudioManager.Instance != null && i % 3 == 0)
+                {
+                    AudioManager.Instance.PlayUITyping();
+                }
+                yield return new WaitForSeconds(0.015f);
+            }
+        }
+
+        if (summaryRatingText != null)
+        {
+            summaryRatingText.text = rating;
+            if (AudioManager.Instance != null)
+            {
+                AudioManager.Instance.PlayUIBoot();
+            }
+        }
+
+        if (summaryRetryBtn != null) summaryRetryBtn.gameObject.SetActive(true);
+        if (summaryQuitBtn != null) summaryQuitBtn.gameObject.SetActive(true);
+    }
+
+    int CalculateScore(bool success)
+    {
+        int score = 0;
+        if (success) score += 500;
+        score += ExploredRoomsCount * 40;
+        score += _scrapCount * 10;
+        score += GetCrewSurvivorsCount() * 150;
+        if (success)
+        {
+            score += Mathf.Max(0, 800 - (int)_missionElapsed * 2);
+        }
+        return score;
+    }
+
+    string GetLetterRating(int score)
+    {
+        if (score >= 1500) return "S";
+        if (score >= 1000) return "A";
+        if (score >= 600)  return "B";
+        if (score >= 300)  return "C";
+        return "D";
+    }
+
+    int GetCrewSurvivorsCount()
+    {
+        var tokens = FindObjectsByType<CrewToken>(FindObjectsSortMode.None);
+        int alive = 0;
+        foreach (var token in tokens)
+        {
+            if (token.IsAlive) alive++;
+        }
+        return alive;
+    }
+
+    string FormatTime(float seconds)
+    {
+        int min = Mathf.FloorToInt(seconds / 60f);
+        int sec = Mathf.FloorToInt(seconds % 60f);
+        return $"{min:00}:{sec:00}";
+    }
+
+    void HandleRetry()
+    {
+        if (AudioManager.Instance != null) AudioManager.Instance.PlayUIClick();
+        if (SceneTransitionManager.Instance != null)
+        {
+            SceneTransitionManager.Instance.TransitionTo("SampleScene");
+        }
+        else
+        {
+            SceneManager.LoadScene("SampleScene");
+        }
+    }
+
+    void HandleReturn()
+    {
+        if (AudioManager.Instance != null)
+        {
+            AudioManager.Instance.PlayUIClick();
+            AudioManager.Instance.StopMenuTheme(0.5f);
+        }
+
         if (SceneTransitionManager.Instance != null)
         {
             SceneTransitionManager.Instance.TransitionTo("MainMenu");
@@ -126,30 +418,7 @@ public sealed class GameSceneManager : MonoBehaviour
 
     void HandlePlayerDeath()
     {
-        StartCoroutine(DeathRoutine());
-    }
-
-    private IEnumerator DeathRoutine()
-    {
-        Debug.Log("Player Died. Loading Main Menu...");
-        
-        // Wait for screen to fade out
-        if (VRFadeController.Instance != null)
-        {
-            yield return StartCoroutine(VRFadeController.Instance.FadeToBlack(1.5f));
-        }
-        else
-        {
-            yield return new WaitForSeconds(1.5f);
-        }
-
-        if (SceneTransitionManager.Instance != null)
-        {
-            SceneTransitionManager.Instance.TransitionTo("MainMenu");
-        }
-        else
-        {
-            SceneManager.LoadScene("MainMenu");
-        }
+        _summaryCauseOverride = "O2 DEPLETION / CRITICAL FAILURE";
+        CompleteMission(success: false);
     }
 }
